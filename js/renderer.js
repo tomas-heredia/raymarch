@@ -49,10 +49,14 @@ void main() {
     return /^\s*#version\s+300\s+es\b/.test(source);
   }
 
-  // Texturas 3D con el SDF de cada malla importada: meshId -> { tex, dims }
-  // En el shader se leen con `uniform highp sampler3D uMeshSdf_<meshId>`.
+  // Texturas de cada malla importada:
+  //   meshId -> { tex, dims }  grilla SDF 3D R32F       -> `uniform highp sampler3D uMeshSdf_<meshId>`
+  //   meshId -> { tex }        datos exactos 2D RGBA32F -> `uniform highp sampler2D uMeshData_<meshId>`
+  // Las dos se leen con texelFetch (sin filtrado), así que pueden ser float32.
   const meshTextures = new Map();
+  const meshDataTextures = new Map();
   let dummyTex3D = null; // 1x1x1, para samplers declarados sin textura (evita conflictos de unidad)
+  let dummyTex2D = null;
 
   function init(canvasEl, gizmoCanvasEl) {
     glCanvas = canvasEl;
@@ -68,9 +72,15 @@ void main() {
 
     dummyTex3D = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_3D, dummyTex3D);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, 1, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([1000]));
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R32F, 1, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([1000]));
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    dummyTex2D = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, dummyTex2D);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([0, 0, 0, 0]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
 
     quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -137,17 +147,31 @@ void main() {
     return { shader };
   }
 
-  // Sube (o reemplaza) el SDF de una malla como textura 3D R16F con filtrado lineal.
-  // data: Float32Array de nx*ny*nz distancias, índice = x + nx*(y + ny*z).
-  function uploadMeshSdf(meshId, data, nx, ny, nz) {
+  // Sube (o reemplaza) los datos de una malla:
+  //   data: Float32Array de nx*ny*nz distancias, índice = x + nx*(y + ny*z) -> textura 3D R32F;
+  //   exact (opcional): { data, width, height } de mesh-exact-data.js -> textura 2D RGBA32F.
+  // R32F no admite filtrado lineal: el shader interpola a mano con texelFetch.
+  function uploadMeshSdf(meshId, data, nx, ny, nz, exact = null) {
     if (!gl) return;
     deleteMeshSdf(meshId);
+    if (exact) {
+      const dtex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, dtex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, exact.width, exact.height, 0, gl.RGBA, gl.FLOAT, exact.data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      meshDataTextures.set(meshId, { tex: dtex });
+    }
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_3D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, nx, ny, nz, 0, gl.RED, gl.FLOAT, data);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R32F, nx, ny, nz, 0, gl.RED, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
@@ -159,19 +183,32 @@ void main() {
     const entry = meshTextures.get(meshId);
     if (entry && gl) gl.deleteTexture(entry.tex);
     meshTextures.delete(meshId);
+    const dentry = meshDataTextures.get(meshId);
+    if (dentry && gl) gl.deleteTexture(dentry.tex);
+    meshDataTextures.delete(meshId);
   }
 
-  // Vincula cada sampler3D uMeshSdf_<id> activo del programa a su textura (unidades 1..N).
+  // Vincula cada sampler activo de malla a su textura (unidades 1..N; la 0 es del backbuffer):
+  // sampler3D uMeshSdf_<id> -> grilla, sampler2D uMeshData_<id> -> datos exactos.
   function bindMeshTextures() {
     const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
-    let unit = 1; // la unidad 0 es del backbuffer
+    let unit = 1;
     for (let i = 0; i < count; i++) {
       const info = gl.getActiveUniform(program, i);
-      if (!info || info.type !== gl.SAMPLER_3D) continue;
-      const m = /^uMeshSdf_(.+)$/.exec(info.name);
-      const entry = m && meshTextures.get(m[1]);
+      if (!info) continue;
+      let target, tex;
+      if (info.type === gl.SAMPLER_3D) {
+        const m = /^uMeshSdf_(.+)$/.exec(info.name);
+        const entry = m && meshTextures.get(m[1]);
+        target = gl.TEXTURE_3D;
+        tex = entry ? entry.tex : dummyTex3D;
+      } else if (info.type === gl.SAMPLER_2D && info.name.startsWith('uMeshData_')) {
+        const entry = meshDataTextures.get(info.name.slice('uMeshData_'.length));
+        target = gl.TEXTURE_2D;
+        tex = entry ? entry.tex : dummyTex2D;
+      } else continue;
       gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_3D, entry ? entry.tex : dummyTex3D);
+      gl.bindTexture(target, tex);
       gl.uniform1i(gl.getUniformLocation(program, info.name), unit);
       unit++;
     }

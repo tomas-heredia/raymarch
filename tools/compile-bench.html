@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Fase 0 · Tiempo de compilación del modo triángulos</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; background: #111; color: #ddd; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { border: 1px solid #444; padding: 4px 10px; text-align: right; }
+  th { background: #222; }
+  .stop { color: #f66; }
+  button { font-size: 14px; padding: 6px 14px; }
+  canvas { border: 1px solid #444; image-rendering: pixelated; width: 128px; height: 128px; }
+</style>
+</head>
+<body>
+<h2>Fase 0 · Compilación del modo triángulos (A actual vs B indexado)</h2>
+<p>Sube la cantidad de triángulos de a poco. Un formato se corta si una compilación pasa de 3 s o si se pierde el contexto WebGL.</p>
+<button id="run">▶ Medir</button>
+<span id="status"></span>
+<div><canvas id="c" width="32" height="32"></canvas></div>
+<table id="tbl">
+  <thead><tr><th>Malla</th><th>Tris</th><th>Vértices únicos</th><th>Formato</th><th>Código (KB)</th><th>Compilar+linkear (ms)</th><th>1er dibujo (ms)</th><th>Frame 32² (ms)</th><th>Píxeles ≠ ref</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script src="../js/sdf-library.js"></script>
+<script src="../js/primitives/basic.js"></script>
+<script src="../js/primitives/cylinders.js"></script>
+<script src="../js/primitives/torus-spheres.js"></script>
+<script src="../js/primitives/polyhedra.js"></script>
+<script src="../js/shader-generator.js"></script>
+<script>
+// ============================================================================
+// Herramienta de desarrollo (no forma parte del editor): mide cuánto tarda en
+// compilar el GLSL completo con la malla como triángulos, en dos formatos:
+//   A: el actual de shader-generator.js (árbol de if con 3 vec3 por triángulo)
+//   B: indexado (árbol de vértices únicos + árbol de 3 índices int por triángulo)
+// ============================================================================
+const { createNode } = window.SDFLibrary;
+const { generateMasterShader, getPresets } = window.ShaderGenerator;
+
+const MESH_ID = 'mesh_bench';
+const STOP_MS = 3000;
+
+// ---------- mallas de prueba ----------
+// Esfera UV cerrada: 2*s*(r-1) triángulos
+function uvSphere(targetTris, radius = 1.2) {
+  let best = null;
+  for (let s = 3; s <= 200; s++) {
+    const r = Math.max(2, Math.round(targetTris / (2 * s) + 1));
+    const n = 2 * s * (r - 1);
+    if (r >= 3 && (!best || Math.abs(n - targetTris) < Math.abs(best.n - targetTris) || (n === best.n && Math.abs(s - 2 * r) < Math.abs(best.s - 2 * best.r)))) best = { s, r, n };
+  }
+  const { s, r } = best;
+  const P = (i, j) => { // i: anillo 0..r, j: segmento
+    const th = Math.PI * i / r, ph = 2 * Math.PI * (j % s) / s; // costura exacta
+    if (i === 0 || i === r) return [0, i === 0 ? radius : -radius, 0]; // polos exactos: malla cerrada
+    return [radius * Math.sin(th) * Math.cos(ph), radius * Math.cos(th), radius * Math.sin(th) * Math.sin(ph)];
+  };
+  const tris = [];
+  for (let i = 0; i < r; i++) {
+    for (let j = 0; j < s; j++) {
+      const a = P(i, j), b = P(i, j + 1), c = P(i + 1, j), d = P(i + 1, j + 1);
+      if (i > 0) tris.push(a, c, b);       // orientación hacia afuera
+      if (i < r - 1) tris.push(b, c, d);
+    }
+  }
+  return new Float32Array(tris.flat());
+}
+
+function parseObj(text) {
+  const V = [], out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim().split(/\s+/);
+    if (s[0] === 'v') V.push(s.slice(1, 4).map(Number));
+    else if (s[0] === 'f') {
+      const idx = s.slice(1).map(x => { const i = parseInt(x, 10); return i < 0 ? V.length + i : i - 1; });
+      for (let k = 1; k + 1 < idx.length; k++) out.push(V[idx[0]], V[idx[k]], V[idx[k + 1]]);
+    }
+  }
+  return new Float32Array(out.flat());
+}
+
+function centerAndBox(pos) {
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], pos[i + k]); mx[k] = Math.max(mx[k], pos[i + k]); }
+  const c = mn.map((v, k) => (v + mx[k]) / 2);
+  const out = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) out[i + k] = pos[i + k] - c[k];
+  return { pos: out, half: { x: (mx[0] - mn[0]) / 2, y: (mx[1] - mn[1]) / 2, z: (mx[2] - mn[2]) / 2 } };
+}
+
+// ---------- formato B (indexado) ----------
+function fmtCompact(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || Math.abs(num) < 1e-9) return '0.0';
+  let s = String(Number(num.toPrecision(6)));
+  if (!/[.e]/.test(s)) s += '.0';
+  return s;
+}
+const v3 = p => `vec3(${fmtCompact(p[0])}, ${fmtCompact(p[1])}, ${fmtCompact(p[2])})`;
+
+function indexMesh(pos) {
+  const map = new Map(), verts = [], tris = [];
+  const key = i => `${fmtCompact(pos[i])},${fmtCompact(pos[i + 1])},${fmtCompact(pos[i + 2])}`;
+  for (let t = 0; t + 8 < pos.length; t += 9) {
+    const ids = [0, 3, 6].map(o => {
+      const k = key(t + o);
+      if (!map.has(k)) { map.set(k, verts.length); verts.push([pos[t + o], pos[t + o + 1], pos[t + o + 2]]); }
+      return map.get(k);
+    });
+    if (ids[0] === ids[1] || ids[1] === ids[2] || ids[0] === ids[2]) continue;
+    const [a, b, c] = ids.map(i => verts[i]);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    if (Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) > 1e-12) tris.push(ids);
+  }
+  return { verts, tris };
+}
+
+function tree(lo, hi, ind, leaf) {
+  if (lo === hi) return `${ind}${leaf(lo)}`;
+  const mid = (lo + hi) >> 1;
+  return `${ind}if (i <= ${mid})\n${ind}{\n${tree(lo, mid, ind + '    ', leaf)}\n${ind}}\n${ind}else\n${ind}{\n${tree(mid + 1, hi, ind + '    ', leaf)}\n${ind}}`;
+}
+
+function formatB(id, verts, tris, h) {
+  const N = tris.length, V = verts.length;
+  const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
+  return `// Malla bench: formato B, ${V} vértices únicos + ${N} triángulos indexados
+void meshVert_${id}(int i, out vec3 v)
+{
+${tree(0, V - 1, '    ', k => `v = ${v3(verts[k])};`)}
+}
+
+void meshIdx_${id}(int i, out int ia, out int ib, out int ic)
+{
+${tree(0, N - 1, '    ', k => `ia = ${tris[k][0]}; ib = ${tris[k][1]}; ic = ${tris[k][2]};`)}
+}
+
+float sdMesh_${id}(vec3 p)
+{
+    vec3 bq = abs(p) - vec3(${fmtCompact(h.x)}, ${fmtCompact(h.y)}, ${fmtCompact(h.z)});
+    float bd = length(max(bq, 0.0));
+    if (bd > ${fmtCompact(margin)}) return bd;
+    float d2 = 1e10;
+    float w = 0.0;
+    vec3 a, b, c, v;
+    int ia, ib, ic;
+    int n = ${N} + int(min(time, 0.0));
+    int n3 = 3 + int(min(time, 0.0));
+    for (int i = 0; i < ${N}; i++)
+    {
+        if (i >= n) break;
+        meshIdx_${id}(i, ia, ib, ic);
+        // meshVert aparece una sola vez: un bucle de 3 que no se desenrolla
+        for (int k = 0; k < 3; k++)
+        {
+            if (k >= n3) break;
+            meshVert_${id}(k == 0 ? ia : (k == 1 ? ib : ic), v);
+            if (k == 0) a = v; else if (k == 1) b = v; else c = v;
+        }
+        meshTri(p, a, b, c, d2, w);
+    }
+    return (abs(w) > 6.2831853 ? -1.0 : 1.0) * sqrt(d2);
+}`;
+}
+
+// ---------- formato C (bloques de K triángulos por hoja: K veces menos ramas) ----------
+function formatC(id, pos, h, K) {
+  const all = [];
+  for (let t = 0; t + 8 < pos.length; t += 9) {
+    const a = [pos[t], pos[t + 1], pos[t + 2]], b = [pos[t + 3], pos[t + 4], pos[t + 5]], c = [pos[t + 6], pos[t + 7], pos[t + 8]];
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    if (Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) > 1e-12) all.push([a, b, c]);
+  }
+  const N = all.length, NB = Math.ceil(N / K);
+  const outs = [];
+  for (let j = 0; j < K; j++) outs.push(`out vec3 a${j}, out vec3 b${j}, out vec3 c${j}`);
+  const leaf = bi => {
+    const s = [];
+    for (let j = 0; j < K; j++) {
+      const tri = all[Math.min(bi * K + j, N - 1)]; // relleno: el bucle no lo usa (corta en nk)
+      s.push(`a${j} = ${v3(tri[0])}; b${j} = ${v3(tri[1])}; c${j} = ${v3(tri[2])};`);
+    }
+    return s.join(' ');
+  };
+  const decl = [];
+  for (let j = 0; j < K; j++) decl.push(`a${j}, b${j}, c${j}`);
+  const sel = (n) => {
+    let e = `${n}${K - 1}`;
+    for (let j = K - 2; j >= 0; j--) e = `(j == ${j} ? ${n}${j} : ${e})`;
+    return e;
+  };
+  const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
+  return `// Malla bench: formato C, ${N} triángulos en ${NB} bloques de ${K}
+void meshBlock_${id}(int i, ${outs.join(', ')})
+{
+${tree(0, NB - 1, '    ', leaf)}
+}
+
+float sdMesh_${id}(vec3 p)
+{
+    vec3 bq = abs(p) - vec3(${fmtCompact(h.x)}, ${fmtCompact(h.y)}, ${fmtCompact(h.z)});
+    float bd = length(max(bq, 0.0));
+    if (bd > ${fmtCompact(margin)}) return bd;
+    float d2 = 1e10;
+    float w = 0.0;
+    vec3 ${decl.join(', ')};
+    int nb = ${NB} + int(min(time, 0.0));
+    for (int i = 0; i < ${NB}; i++)
+    {
+        if (i >= nb) break;
+        meshBlock_${id}(i, ${decl.join(', ')});
+        int nk = ${N} - i * ${K};
+        for (int j = 0; j < ${K}; j++)
+        {
+            if (j >= nk) break;
+            meshTri(p, ${sel('a')}, ${sel('b')}, ${sel('c')}, d2, w);
+        }
+    }
+    return (abs(w) > 6.2831853 ? -1.0 : 1.0) * sqrt(d2);
+}`;
+}
+
+// ---------- shaders ----------
+function sceneFor() {
+  const base = getPresets().base_user;
+  const g = JSON.parse(JSON.stringify(base.globals));
+  g.camera = { pos: { x: 0, y: 0, z: -4.5 }, yaw: 0, pitch: 0, fov: 1.0 };
+  const node = createNode('sphere', { name: 'bench', position: { x: 0, y: 0, z: 0 } });
+  node.type = 'mesh';
+  node.meshId = MESH_ID;
+  node.params = {};
+  return { globals: g, nodes: [node] };
+}
+
+// K: el modo clusters real de shader-generator.js (buildClusteredMesh de js/mesh-exact-data.js)
+function shaderK(pos, half, buildClusteredMesh) {
+  const infos = { [MESH_ID]: { name: 'bench', status: 'ready', halfSize: half, grid: null, neural: null, view: 'grid', clusterMesh: buildClusteredMesh(pos) } };
+  return generateMasterShader(sceneFor(), { meshes: infos, meshMode: 'export' });
+}
+
+function shaderA(pos, half) {
+  const infos = { [MESH_ID]: { name: 'bench', status: 'ready', halfSize: half, grid: null, neural: null, view: 'grid', triangles: pos } };
+  return generateMasterShader(sceneFor(), { meshes: infos, meshMode: 'export' });
+}
+
+function replaceMeshBlock(codeA, block) {
+  const start = codeA.indexOf(`// Malla 'bench': triángulo i`);
+  const fnStart = codeA.indexOf(`float sdMesh_${MESH_ID}(vec3 p)`);
+  const end = codeA.indexOf('\n}\n', fnStart) + 2;
+  if (start < 0 || fnStart < 0 || end < 2) throw new Error('No encontré el bloque de la malla en el código A');
+  return codeA.slice(0, start) + block + codeA.slice(end);
+}
+const shaderB = (codeA, verts, tris, half) => replaceMeshBlock(codeA, formatB(MESH_ID, verts, tris, half));
+const shaderC = (codeA, pos, half, K) => replaceMeshBlock(codeA, formatC(MESH_ID, pos, half, K));
+
+// ---------- medición ----------
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+let contextLost = false;
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); contextLost = true; });
+const VS = 'attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }';
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+function draw(prog) {
+  gl.useProgram(prog);
+  const loc = gl.getAttribLocation(prog, 'pos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1f(gl.getUniformLocation(prog, 'time'), 1.0);
+  gl.uniform2f(gl.getUniformLocation(prog, 'resolution'), 32, 32);
+  gl.viewport(0, 0, 32, 32);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const px = new Uint8Array(32 * 32 * 4);
+  gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, px); // fuerza a terminar
+  return px;
+}
+
+function measure(fsSource) {
+  const src = `// bench ${Math.random()}\n` + fsSource; // evita la caché de programas de Chrome
+  const t0 = performance.now();
+  const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, VS); gl.compileShader(vs);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, src); gl.compileShader(fs);
+  const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  const ok = gl.getProgramParameter(prog, gl.LINK_STATUS);
+  const tCompile = performance.now() - t0;
+  if (!ok) {
+    const log = gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(prog);
+    return { error: log, compileMs: tCompile };
+  }
+  const t1 = performance.now();
+  const px = draw(prog);
+  const firstDraw = performance.now() - t1;
+  const t2 = performance.now();
+  for (let i = 0; i < 3; i++) draw(prog);
+  const frame = (performance.now() - t2) / 3;
+  gl.deleteProgram(prog); gl.deleteShader(vs); gl.deleteShader(fs);
+  return { compileMs: tCompile, firstDrawMs: firstDraw, frameMs: frame, px };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const tbody = document.querySelector('#tbl tbody');
+const status = document.getElementById('status');
+window.benchResults = [];
+
+function addRow(r) {
+  const tr = document.createElement('tr');
+  const f = v => (v == null ? '—' : typeof v === 'number' ? v.toFixed(0) : v);
+  tr.innerHTML = [r.mesh, r.tris, r.verts, r.format, (r.bytes / 1024).toFixed(0), f(r.compileMs), f(r.firstDrawMs), f(r.frameMs), f(r.diffPx)]
+    .map(v => `<td>${v}</td>`).join('') + (r.note ? `<td class="stop">${r.note}</td>` : '');
+  tbody.appendChild(tr);
+}
+
+async function run() {
+  document.getElementById('run').disabled = true;
+  const cases = [32, 64, 128, 256, 384, 512, 768, 1024].map(n => ({ name: 'esfera', pos: uvSphere(n) }));
+  try {
+    const text = await (await fetch('../samples/chef_hat.obj')).text();
+    cases.push({ name: 'chef_hat', pos: parseObj(text) });
+  } catch (e) { console.warn('[BENCH] sin chef_hat.obj', e); }
+
+  const { buildClusteredMesh } = await import('../js/mesh-exact-data.js');
+  const only = (new URLSearchParams(location.search).get('formats') || 'A,B,C4,C8').split(',');
+  const stopped = {};
+  for (const c of cases) {
+    const { pos, half } = centerAndBox(c.pos);
+    const { verts, tris } = indexMesh(pos);
+    let codeA;
+    try { codeA = shaderA(pos, half); } catch (e) { console.error(e); continue; }
+    const variants = {
+      A: () => codeA,
+      B: () => shaderB(codeA, verts, tris, half),
+      C4: () => shaderC(codeA, pos, half, 4),
+      C8: () => shaderC(codeA, pos, half, 8),
+      C16: () => shaderC(codeA, pos, half, 16),
+      K: () => shaderK(pos, half, buildClusteredMesh)
+    };
+    let pxA = null;
+    for (const fmt of ['A', ...only.filter(f => f !== 'A')]) {
+      const code = variants[fmt]();
+      if (contextLost) { status.textContent = 'Se perdió el contexto WebGL: corte total.'; break; }
+      const row = { mesh: c.name, tris: tris.length, verts: verts.length, format: fmt, bytes: code.length };
+      if (stopped[fmt]) { row.note = 'cortado (anterior > 3 s)'; addRow(row); window.benchResults.push(row); continue; }
+      status.textContent = `Midiendo ${c.name} ${tris.length} tris, formato ${fmt}…`;
+      await sleep(400);
+      const m = measure(code);
+      Object.assign(row, { compileMs: m.compileMs, firstDrawMs: m.firstDrawMs, frameMs: m.frameMs });
+      if (m.error) row.note = 'error: ' + m.error.slice(0, 200);
+      if (!pxA && m.px) { pxA = m.px; row.diffPx = 'ref'; }
+      else if (pxA && m.px) {
+        let d = 0;
+        for (let i = 0; i < pxA.length; i += 4) if (Math.abs(pxA[i] - m.px[i]) + Math.abs(pxA[i + 1] - m.px[i + 1]) + Math.abs(pxA[i + 2] - m.px[i + 2]) > 6) d++;
+        row.diffPx = d;
+      }
+      if (m.compileMs + (m.firstDrawMs || 0) > STOP_MS) { stopped[fmt] = true; row.note = (row.note || '') + ' > 3 s: se corta este formato'; }
+      addRow(row);
+      delete row.px;
+      window.benchResults.push(row);
+      console.log('[BENCH] ' + JSON.stringify(row));
+    }
+    if (contextLost) break;
+  }
+  status.textContent = contextLost ? status.textContent : 'Listo.';
+  console.log('[BENCH] FIN ' + JSON.stringify(window.benchResults));
+}
+
+document.getElementById('run').addEventListener('click', run);
+if (location.hash === '#auto') run();
+</script>
+</body>
+</html>

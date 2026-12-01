@@ -13,7 +13,7 @@ window.SDFMeshStore = (function () {
   const DEFAULT_UP_AXIS = { glb: 'y', obj: 'y', stl: 'z' };
 
   // Vóxeles del eje más largo de la grilla SDF.
-  const SDF_RESOLUTIONS = [32, 64, 96, 128];
+  const SDF_RESOLUTIONS = [32, 64, 96, 128, 192, 256];
   const DEFAULT_SDF_RESOLUTION = 64;
 
   // Red neuronal (SIREN) para exportar a GLSL puro: ancho x capas ocultas extra, iteraciones.
@@ -23,7 +23,10 @@ window.SDFMeshStore = (function () {
     high: { label: 'Alta (32×2)', width: 32, hidden: 2, iterations: 8000 },
     // Más pasos y 20 % de las muestras de superficie sobre las aristas vivas (donde la red redondea).
     // Mismo tamaño que Alta: el shader compila igual de rápido, solo tarda más en entrenar.
-    max: { label: 'Máxima (32×2, aristas)', width: 32, hidden: 2, iterations: 16000, edgeFraction: 0.2 }
+    max: { label: 'Máxima (32×2, aristas)', width: 32, hidden: 2, iterations: 16000, edgeFraction: 0.2 },
+    // Red más grande y el doble de pasos: en el blob, error máx. -20 % y medio -6 % frente a Máxima,
+    // a cambio de ~4× de entrenamiento (~6 min) y ~2 s de compilación (medido 2026-11-30).
+    ultra: { label: 'Ultra (48×3, aristas, lenta)', width: 48, hidden: 3, iterations: 30000, edgeFraction: 0.2 }
   };
   const DEFAULT_NEURAL_QUALITY = 'normal';
 
@@ -74,15 +77,19 @@ window.SDFMeshStore = (function () {
       bbox: computeBBox(data.positions, upAxis),
       sdfResolution: DEFAULT_SDF_RESOLUTION,
       // status: 'idle' | 'baking' | 'ready' | 'error'
-      // ready: { dims: [nx,ny,nz], min: {x,y,z} (editor), voxel, data: Float32Array, ms }
+      // ready: { dims: [nx,ny,nz], min: {x,y,z} (editor), voxel, data: Float32Array, ms,
+      //          exact: { data, width, height, nodeCount, triBase, triCount, openEdges, nonManifoldEdges },
+      //          cluster: { vertices, vertexNormals, triangles, clusters, openEdges, nonManifoldEdges } (buildClusteredMesh, espacio local; "GLSL completo") }
       sdf: { status: 'idle', progress: 0 },
       // Red neuronal: no se entrena sola (tarda decenas de segundos), solo con "Entrenar".
       // status: 'idle' | 'training' | 'ready' | 'error'
       // ready: { layers, scale, band, lipschitz, metrics, arch, quality, ms }
       neuralQuality: DEFAULT_NEURAL_QUALITY,
       neural: { status: 'idle', progress: 0 },
-      // Qué usa el editor para dibujar la malla: 'grid' (textura 3D) | 'neural' (la red, como se exporta)
-      view: 'grid'
+      // Qué dibuja el editor: 'exact' (triángulos exactos, BVH en textura) | 'grid' (solo la grilla 3D) | 'neural' (la red, como se exporta)
+      view: 'exact',
+      // "GLSL completo" plegado por simetría (sdf.symmetric): 'auto' = solo si es exacta, 'on', 'off'
+      symmetryExport: 'auto'
     };
     meshes.push(mesh);
     notify();
@@ -105,7 +112,7 @@ window.SDFMeshStore = (function () {
     mesh.bbox = computeBBox(mesh.positions, upAxis);
     mesh.sdf = { status: 'idle', progress: 0 };
     mesh.neural = { status: 'idle', progress: 0 }; // la red aprendió la orientación anterior
-    mesh.view = 'grid';
+    mesh.view = 'exact';
     notify();
   }
 
@@ -129,7 +136,7 @@ window.SDFMeshStore = (function () {
     const mesh = get(id);
     if (!mesh) return;
     mesh.neural = patch.status && patch.status !== mesh.neural.status ? { ...patch } : { ...mesh.neural, ...patch };
-    if (mesh.neural.status !== 'ready' && mesh.view === 'neural') mesh.view = 'grid';
+    if (mesh.neural.status !== 'ready' && mesh.view === 'neural') mesh.view = 'exact';
     if (!silent) notify();
   }
 
@@ -145,7 +152,14 @@ window.SDFMeshStore = (function () {
     const mesh = get(id);
     if (!mesh || mesh.view === view) return;
     if (view === 'neural' && mesh.neural.status !== 'ready') return;
-    mesh.view = view === 'neural' ? 'neural' : 'grid';
+    mesh.view = view === 'neural' || view === 'grid' ? view : 'exact';
+    notify();
+  }
+
+  function setSymmetryExport(id, value) {
+    const mesh = get(id);
+    if (!mesh) return;
+    mesh.symmetryExport = value === 'on' || value === 'off' ? value : 'auto';
     notify();
   }
 
@@ -192,6 +206,7 @@ window.SDFMeshStore = (function () {
     setNeural,
     setNeuralQuality,
     setView,
+    setSymmetryExport,
     getEditorPositions,
     getLocalPositions,
     SDF_RESOLUTIONS,
