@@ -62,11 +62,11 @@ window.SDFBaker = (function () {
         onError(msg.message);
       }
     };
-    // Falla al cargar el módulo (p. ej. sin conexión a esm.sh) o error no capturado.
+    // Falla al cargar el módulo (p. ej. servido desde file://) o error no capturado.
     worker.onerror = e => {
       e.preventDefault();
       finish();
-      onError(`El worker de ${WORKERS[kind].label} falló${e.message ? `: ${e.message}` : ''}. ¿Hay conexión a esm.sh (three-mesh-bvh)?`);
+      onError(`El worker de ${WORKERS[kind].label} falló${e.message ? `: ${e.message}` : ''}. ¿Se está sirviendo la carpeta por HTTP?`);
     };
 
     worker.postMessage({ jobId, ...payload }, transfer);

@@ -225,7 +225,7 @@ window.SDFApp = (function () {
       });
     });
 
-    // GLSL completo: mallas como triángulos dentro del código (GLSL ES 1.00, sin texturas)
+    // GLSL completo: mallas como triángulos exactos (o red neuronal) dentro del código (GLSL ES 1.00, sin texturas)
     document.getElementById('btnExportFullGLSL')?.addEventListener('click', exportFullGLSL);
 
     // OUTPUT (.HTML) Export Button
@@ -234,10 +234,13 @@ window.SDFApp = (function () {
       const ids = [...new Set([...currentShaderCode.matchAll(/uniform\s+(?:highp\s+)?sampler3D\s+uMeshSdf_(\w+)/g)].map(m => m[1]))];
       const textures = [];
       const missing = [];
+      // Los datos exactos (uMeshData_<id>) solo si el shader los declara (vista exacta)
+      const usesData = new Set([...currentShaderCode.matchAll(/uniform\s+(?:highp\s+)?sampler2D\s+uMeshData_(\w+)/g)].map(m => m[1]));
       ids.forEach(id => {
         const mesh = MeshStore.get(id);
-        if (mesh && mesh.sdf.status === 'ready') textures.push({ id, dims: mesh.sdf.dims, data: mesh.sdf.data });
-        else missing.push(mesh ? mesh.name : id);
+        if (mesh && mesh.sdf.status === 'ready') {
+          textures.push({ id, dims: mesh.sdf.dims, data: mesh.sdf.data, exact: usesData.has(id) ? mesh.sdf.exact : null });
+        } else missing.push(mesh ? mesh.name : id);
       });
       Exporter.downloadStandaloneHTML(currentShaderCode, 'sdf-render-output.html', textures);
       if (missing.length) {
@@ -463,9 +466,12 @@ window.SDFApp = (function () {
         if (!MeshStore.get(meshId)) return; // se quitó mientras se generaba
         const [nx, ny, nz] = result.dims;
         // Primero la textura, después el estado: así el shader que declara el sampler ya la encuentra.
-        Renderer.uploadMeshSdf(meshId, result.data, nx, ny, nz);
+        Renderer.uploadMeshSdf(meshId, result.data, nx, ny, nz, result.exact);
         MeshStore.setSdf(meshId, {
-          status: 'ready', dims: result.dims, min: result.min, voxel: result.voxel, data: result.data, ms: result.ms
+          status: 'ready', dims: result.dims, min: result.min, voxel: result.voxel, data: result.data, ms: result.ms,
+          exact: result.exact,
+          cluster: result.cluster,
+          symmetric: result.symmetric
         });
       },
       onError: message => {
@@ -557,6 +563,13 @@ window.SDFApp = (function () {
           size: { x: (s.dims[0] - 1) * s.voxel, y: (s.dims[1] - 1) * s.voxel, z: (s.dims[2] - 1) * s.voxel },
           dims: s.dims
         } : null,
+        exact: s.status === 'ready' && s.exact ? {
+          center: { x: c.x, y: c.y, z: c.z },
+          voxel: s.voxel,
+          nodeCount: s.exact.nodeCount,
+          triBase: s.exact.triBase,
+          triCount: s.exact.triCount
+        } : null,
         neural: m.neural.status === 'ready' ? m.neural : null,
         view: m.view
       };
@@ -565,39 +578,73 @@ window.SDFApp = (function () {
   }
 
   // --------------------------------------------------------------------------
-  // "GLSL completo": el shader de la escena sin texturas. Cada malla va como su red neuronal
-  // (si está entrenada) o como triángulos. Con triángulos, cada paso del raymarching los recorre
-  // todos: avisar si son muchos y no exportar si son demasiados (salvo que la malla tenga red).
+  // "GLSL completo": el shader de la escena sin texturas. Calidad primero: cada malla va como sus
+  // triángulos exactos si entran en el límite de compilación; si no, como su red neuronal
+  // (aproximada) si está entrenada; si no, no se exporta.
+  //  - Malla cerrada: clusters + pseudo-normales (sdf.cluster del worker), ~40 triángulos por evaluación.
+  //  - Malla abierta: winding number sobre todos los triángulos (más lento, límite más bajo).
+  // Los límites vienen de tools/compile-bench.html (Chrome/D3D11); ver CLAUDE.md.
   // --------------------------------------------------------------------------
   const FULL_GLSL_WARN_TRIANGLES = 300;
-  const FULL_GLSL_MAX_TRIANGLES = 1000; // ~5 ms de compilación por triángulo en Chrome/D3D11: más arriesga que la GPU se dé por colgada
+  const FULL_GLSL_MAX_TRIANGLES = 1000;         // malla abierta (winding sobre todos: ~5 ms de compilación por triángulo)
+  // Malla cerrada (clusters), medido en Chrome/D3D11 (2026-11-30): 1024 tris -> 9 s de compilación,
+  // 1320 (chef_hat) -> 14 s, 2048 -> 28 s (crece más que lineal); ~220 ms por frame a 1080p con chef_hat.
+  const FULL_GLSL_MAX_CLUSTER_TRIANGLES = 2048;
+
+  // ¿El "GLSL completo" de esta malla va plegado por simetría? 'auto': solo si el error medido es
+  // despreciable (malla simétrica de verdad: idéntico); con error real, solo si el usuario lo activa.
+  const SYMMETRY_EXACT_REL = 1e-5;
+  function symmetryForExport(mesh) {
+    const sy = mesh.sdf.status === 'ready' ? mesh.sdf.symmetric : null;
+    if (!sy || mesh.symmetryExport === 'off') return null;
+    if (mesh.symmetryExport === 'on' || sy.symmetry.maxErr <= SYMMETRY_EXACT_REL * sy.symmetry.size) return sy;
+    return null;
+  }
 
   function exportFullGLSL() {
     const usedIds = [...new Set(scene.nodes.filter(n => n.enabled && n.type === 'mesh').map(n => n.meshId))];
     const infos = getMeshShaderInfos();
     const counts = [];   // mallas como triángulos
     const neurals = [];  // mallas como red
+    const tooBig = [];
     for (const id of usedIds) {
       const mesh = MeshStore.get(id);
       if (!mesh) continue; // malla quitada: el generador emite 1000.0
-      if (mesh.neural.status === 'ready') { neurals.push(mesh); continue; }
-      const pos = MeshStore.getLocalPositions(id); // origen en el centro del bbox, como sdMesh_<id>
-      infos[id].triangles = pos;
-      counts.push({ name: mesh.name, n: ShaderGenerator.countMeshTriangles(pos) });
+      const sym = symmetryForExport(mesh);
+      const cl = sym ? sym.cluster : mesh.sdf.status === 'ready' ? mesh.sdf.cluster : null;
+      const closed = cl && !cl.openEdges && !cl.nonManifoldEdges;
+      const n = closed ? cl.triangles.length / 3 : ShaderGenerator.countMeshTriangles(MeshStore.getLocalPositions(id));
+      const max = closed ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
+      if (n <= max) {
+        infos[id].neural = null; // exacta antes que la red
+        if (closed) infos[id].clusterMesh = cl;
+        if (sym) infos[id].symmetry = sym.symmetry;
+        else infos[id].triangles = MeshStore.getLocalPositions(id); // origen en el centro del bbox, como sdMesh_<id>
+        counts.push({ name: mesh.name, n, closed, sym: sym && sym.symmetry });
+      } else if (mesh.neural.status === 'ready') {
+        neurals.push(mesh);
+      } else {
+        tooBig.push({ name: mesh.name, n, max });
+      }
     }
 
-    const tooBig = counts.filter(c => c.n > FULL_GLSL_MAX_TRIANGLES);
     if (tooBig.length) {
-      showToast(`No se exporta: ${tooBig.map(c => `'${c.name}' tiene ${formatCount(c.n)} triángulos`).join(', ')} (máximo ${formatCount(FULL_GLSL_MAX_TRIANGLES)} como triángulos). Entrená su red neuronal (sección 5 de la malla) o usá una versión low-poly.`, 'error', 8000);
+      showToast(`No se exporta: ${tooBig.map(c => `'${c.name}' tiene ${formatCount(c.n)} triángulos (máximo ${formatCount(c.max)} exactos)`).join(', ')}. Entrená su red neuronal (sección 5 de la malla): se exporta aproximada.`, 'error', 9000);
       return;
     }
 
     const code = generateMasterShader(scene, { meshes: infos, meshMode: 'export' });
     const total = counts.reduce((s, c) => s + c.n, 0);
     const notes = [];
-    if (neurals.length) notes.push(`${neurals.map(m => `'${m.name}'`).join(', ')} como red neuronal`);
-    if (counts.length) notes.push(`${counts.length === 1 ? 'malla' : 'mallas'} como ${formatCount(total)} triángulos`);
-    if (total > FULL_GLSL_WARN_TRIANGLES) notes.push('puede tardar unos segundos en compilar y andar lento');
+    if (neurals.length) notes.push(`${neurals.map(m => `'${m.name}'`).join(', ')} como red neuronal (aproximada: tiene más triángulos de los que entran exactos)`);
+    const approxSym = counts.some(c => c.sym && c.sym.maxErr > SYMMETRY_EXACT_REL * c.sym.size);
+    if (counts.length) notes.push(`${counts.length === 1 ? 'malla' : 'mallas'} como ${formatCount(total)} triángulos${approxSym ? '' : ' exactos'}`);
+    for (const c of counts.filter(c => c.sym)) {
+      const S = c.sym, exact = S.maxErr <= SYMMETRY_EXACT_REL * S.size;
+      notes.push(`'${c.name}' plegada por simetría (${S.copies} copias: ${formatCount(S.keptTriangles)} de ${formatCount(S.totalTriangles)} triángulos)${exact ? '' : `, error máx. ${(100 * S.maxErr / S.size).toFixed(2)} % del tamaño`}`);
+    }
+    if (counts.some(c => !c.closed)) notes.push('alguna malla no es cerrada: se usa el winding number sobre todos los triángulos (más lento)');
+    if (total > FULL_GLSL_WARN_TRIANGLES) notes.push(`puede tardar ${total > 1500 ? 'medio minuto' : total > 800 ? 'unos 10-15 s' : 'varios segundos'} en compilar`);
     if (manualEditMode) notes.push('ojo: se generó desde la escena, sin tus cambios de Edición Manual');
 
     const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
@@ -1627,16 +1674,36 @@ window.SDFApp = (function () {
       ], v => MeshStore.setUpAxis(mesh.id, v)) // onChange regenera el SDF y re-renderiza
     ]));
 
-    // 4. SDF en grilla 3D (Web Worker + three-mesh-bvh)
+    // 4. SDF exacto + grilla 3D (Web Worker + js/mesh-exact-data.js)
     const s = mesh.sdf;
     const sdfRows = [];
     if (s.status === 'ready') {
+      const ex = s.exact;
+      const viewOptions = [
+        { value: 'exact', label: 'Exacta (triángulos, BVH en GPU)' },
+        { value: 'grid', label: 'Solo grilla 3D (interpolada)' }
+      ];
+      if (mesh.neural.status === 'ready') viewOptions.push({ value: 'neural', label: 'Red neuronal (como se exporta)' });
       sdfRows.push(
         buildInfoRow('Estado', `Listo en ${(s.ms / 1000).toFixed(2)} s`),
+        buildSelectRow('Ver en el editor', mesh.view, viewOptions, v => MeshStore.setView(mesh.id, v)),
         buildInfoRow('Grilla', `${s.dims.join(' × ')} vóxeles`),
-        buildInfoRow('Vóxel', fmtLen(s.voxel)),
-        buildInfoRow('Memoria GPU', formatBytes(s.dims[0] * s.dims[1] * s.dims[2] * 2))
+        buildInfoRow('Vóxel', fmtLen(s.voxel))
       );
+      if (ex) {
+        sdfRows.push(
+          buildInfoRow('Exacta', `${formatCount(ex.triCount)} triángulos · BVH de ${formatCount(ex.nodeCount)} nodos`),
+          buildInfoRow('Memoria GPU', formatBytes(s.dims[0] * s.dims[1] * s.dims[2] * 4 + ex.width * ex.height * 16))
+        );
+        if (ex.openEdges || ex.nonManifoldEdges) {
+          const warn = document.createElement('div');
+          warn.className = 'mesh-warning';
+          warn.textContent = `⚠ La malla no es cerrada (${formatCount(ex.openEdges)} aristas abiertas, ${formatCount(ex.nonManifoldEdges)} no-manifold): el signo puede fallar cerca de los agujeros.`;
+          sdfRows.push(warn);
+        }
+      } else {
+        sdfRows.push(buildInfoRow('Memoria GPU', formatBytes(s.dims[0] * s.dims[1] * s.dims[2] * 4)));
+      }
     } else if (s.status === 'error') {
       const err = document.createElement('div');
       err.className = 'mesh-warning';
@@ -1659,20 +1726,39 @@ window.SDFApp = (function () {
     btnRebake.textContent = '↻ Regenerar SDF';
     btnRebake.addEventListener('click', () => MeshStore.setSdf(mesh.id, { status: 'idle', progress: 0 }));
     sdfRows.push(btnRebake);
+    if (s.status === 'ready' && s.symmetric) {
+      const S = s.symmetric.symmetry;
+      const exact = S.maxErr <= SYMMETRY_EXACT_REL * S.size;
+      const desc = S.n === 1 ? `espejo (eje ${S.axis.toUpperCase()})` : `${S.n} pliegues alrededor de ${S.axis.toUpperCase()}${S.mirror ? ' + espejo' : ''}`;
+      const on = !!symmetryForExport(mesh);
+      sdfRows.push(
+        buildInfoRow('Simetría', `${desc} · ${formatCount(S.keptTriangles)} de ${formatCount(S.totalTriangles)} triángulos`),
+        buildInfoRow('Error de la simetría', exact ? 'ninguno (malla simétrica)' : `máx. ${(100 * S.maxErr / S.size).toFixed(2)} % · medio ${(100 * S.meanErr / S.size).toFixed(3)} % del tamaño`),
+        buildCheckboxRow('Usar simetría en "⬇ GLSL completo" (menos código)', on, v => MeshStore.setSymmetryExport(mesh.id, v ? 'on' : 'off'))
+      );
+      const sh = document.createElement('div');
+      sh.className = 'mesh-hint';
+      sh.textContent = exact
+        ? 'La malla es simétrica: el GLSL guarda una sola cuña y pliega el espacio, con el mismo resultado.'
+        : 'La malla es casi simétrica: con la simetría el GLSL guarda una sola cuña (mucho menos código), pero las partes que no se repiten exactas toman la forma de la cuña guardada.';
+      sdfRows.push(sh);
+    }
     const hint = document.createElement('div');
     hint.className = 'mesh-hint';
-    hint.textContent = 'El signo (adentro/afuera) supone una malla cerrada. Con agujeros pueden aparecer artefactos.';
+    hint.textContent = 'Vista exacta: distancia exacta a los triángulos cerca de la superficie; la grilla solo acelera de lejos (su resolución no cambia la calidad). El signo supone una malla cerrada.';
     sdfRows.push(hint);
-    container.appendChild(buildSection('4. SDF (grilla 3D)', sdfRows));
+    container.appendChild(buildSection('4. SDF (exacto + grilla 3D)', sdfRows));
 
     // 5. Red neuronal (SIREN) para exportar a GLSL puro sin límite de triángulos
     const nn = mesh.neural;
     const nnRows = [];
     const nnIntro = document.createElement('div');
     nnIntro.className = 'mesh-hint';
-    nnIntro.textContent = mesh.triangleCount > FULL_GLSL_MAX_TRIANGLES
-      ? `Para "⬇ GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra como triángulos (máx. ${formatCount(FULL_GLSL_MAX_TRIANGLES)}), pero sí como red neuronal (aproximada).`
-      : 'Opcional: aproxima la malla con una red chica escrita en GLSL puro. Si está entrenada, "⬇ GLSL completo" la usa en lugar de los triángulos.';
+    const clusterMesh = mesh.sdf.status === 'ready' ? mesh.sdf.cluster : null;
+    const exactMax = clusterMesh && !clusterMesh.openEdges && !clusterMesh.nonManifoldEdges ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
+    nnIntro.textContent = mesh.triangleCount > exactMax
+      ? `Para "⬇ GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra exacta (máx. ${formatCount(exactMax)}), pero sí como red neuronal (aproximada).`
+      : `"⬇ GLSL completo" exporta esta malla con sus triángulos exactos (entra en el máximo de ${formatCount(exactMax)}). La red solo hace falta para mallas más grandes: es aproximada.`;
     nnRows.push(nnIntro);
     nnRows.push(buildSelectRow('Calidad', mesh.neuralQuality,
       Object.entries(MeshStore.NEURAL_QUALITIES).map(([value, q]) => ({ value, label: q.label })),
@@ -1705,7 +1791,8 @@ window.SDFApp = (function () {
           nnRows.push(warn);
         }
         nnRows.push(buildSelectRow('Ver en el editor', mesh.view, [
-          { value: 'grid', label: 'Grilla 3D (exacta)' },
+          { value: 'exact', label: 'Exacta (triángulos, BVH en GPU)' },
+          { value: 'grid', label: 'Solo grilla 3D (interpolada)' },
           { value: 'neural', label: 'Red neuronal (como se exporta)' }
         ], v => MeshStore.setView(mesh.id, v)));
       } else if (nn.status === 'error') {

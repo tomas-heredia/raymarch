@@ -1,8 +1,8 @@
 // ============================================================================
 // IQ-SDF SUPREME ENGINE — Standalone HTML Exporter ("OUTPUT" Button)
 // Exports a single self-contained HTML file with ONLY the final SDF render.
-// WebGL2. The SDF grid of each imported mesh used by the shader is embedded as
-// half-floats in base64 and uploaded as a 3D texture (uniform uMeshSdf_<id>).
+// WebGL2. The data of each imported mesh used by the shader is embedded as float32
+// in base64: SDF grid (3D R32F, uMeshSdf_<id>) + exact BVH data (2D RGBA32F, uMeshData_<id>).
 // ============================================================================
 
 window.SDFExporter = (function () {
@@ -42,11 +42,28 @@ window.SDFExporter = (function () {
     return btoa(bin);
   }
 
+  function float32ToBase64(data) {
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    let bin = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+  }
+
   /**
-   * textures: [{ id, dims: [nx, ny, nz], data: Float32Array }] — SDF de mallas que usa el shader.
+   * textures: [{ id, dims: [nx, ny, nz], data: Float32Array,
+   *              exact?: { data: Float32Array, width, height } }] — datos de las mallas que usa el shader.
+   * Todo va en float32 (R32F / RGBA32F, leído con texelFetch): sin pérdida respecto del editor.
    */
   function generateStandaloneHTML(shaderCode, title = 'SDF Render Output', textures = []) {
-    const meshJson = JSON.stringify(textures.map(t => ({ id: t.id, dims: t.dims, b64: float32ToHalfBase64(t.data) })));
+    const meshJson = JSON.stringify(textures.map(t => ({
+      id: t.id,
+      dims: t.dims,
+      b64: float32ToBase64(t.data),
+      exact: t.exact ? { width: t.exact.width, height: t.exact.height, b64: float32ToBase64(t.exact.data) } : null
+    })));
 
     return `<!DOCTYPE html>
 <html lang="es">
@@ -110,27 +127,45 @@ ${shaderCode}
       const resLoc = gl.getUniformLocation(prog, 'resolution');
       const bbLoc = gl.getUniformLocation(prog, 'backbuffer');
 
-      // SDF de mallas: half floats en base64 -> textura 3D R16F en la unidad 1..N
+      // Mallas: float32 en base64 -> grilla 3D R32F (uMeshSdf_<id>) y datos exactos 2D RGBA32F
+      // (uMeshData_<id>, BVH + triángulos), en las unidades 1..N. Se leen con texelFetch.
       const meshes = JSON.parse(document.getElementById('meshSdf').textContent);
-      let unit = 1;
-      meshes.forEach(m => {
-        const loc = gl.getUniformLocation(prog, 'uMeshSdf_' + m.id);
-        if (!loc) return;
-        const bin = atob(m.b64);
+      function decodeFloats(b64) {
+        const bin = atob(b64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const tex = gl.createTexture();
-        gl.activeTexture(gl.TEXTURE0 + unit);
-        gl.bindTexture(gl.TEXTURE_3D, tex);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-        gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, m.dims[0], m.dims[1], m.dims[2], 0, gl.RED, gl.HALF_FLOAT, new Uint16Array(bytes.buffer));
-        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
-        gl.uniform1i(loc, unit);
-        unit++;
+        return new Float32Array(bytes.buffer);
+      }
+      function nearest(target) {
+        gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+      let unit = 1;
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      meshes.forEach(m => {
+        const loc = gl.getUniformLocation(prog, 'uMeshSdf_' + m.id);
+        if (loc) {
+          const tex = gl.createTexture();
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.bindTexture(gl.TEXTURE_3D, tex);
+          gl.texImage3D(gl.TEXTURE_3D, 0, gl.R32F, m.dims[0], m.dims[1], m.dims[2], 0, gl.RED, gl.FLOAT, decodeFloats(m.b64));
+          nearest(gl.TEXTURE_3D);
+          gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+          gl.uniform1i(loc, unit);
+          unit++;
+        }
+        const dloc = m.exact && gl.getUniformLocation(prog, 'uMeshData_' + m.id);
+        if (dloc) {
+          const tex = gl.createTexture();
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, m.exact.width, m.exact.height, 0, gl.RGBA, gl.FLOAT, decodeFloats(m.exact.b64));
+          nearest(gl.TEXTURE_2D);
+          gl.uniform1i(dloc, unit);
+          unit++;
+        }
       });
       gl.activeTexture(gl.TEXTURE0);
 

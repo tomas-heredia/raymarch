@@ -3,8 +3,8 @@
 //
 // La red se exporta como GLSL puro (sin texturas): ver generateMeshNeuralFunction en
 // shader-generator.js. Backpropagation y Adam escritos a mano (sin dependencias nuevas);
-// three + three-mesh-bvh solo para las distancias exactas de las muestras (esm.sh, igual
-// que sdf-bake-worker.js: los workers no ven el import map).
+// Las distancias de las muestras salen de mesh-exact-data.js: distancia exacta y signo por
+// pseudo-normal, idénticos a la vista exacta del editor (sin dependencias externas).
 //
 // Mensaje de entrada: { jobId, positions: Float32Array (triángulos sin indexar, espacio LOCAL
 //   del nodo malla = coordenadas del editor menos el centro del bbox), width, hidden, iterations,
@@ -23,8 +23,7 @@
 //   distancia en el shader = clamp(y, -band, band) * scale / lipschitz
 // ============================================================================
 
-import { BufferGeometry, BufferAttribute, Vector3, Ray, DoubleSide } from 'https://esm.sh/three@0.187.0';
-import { MeshBVH } from 'https://esm.sh/three-mesh-bvh@0.10.0?deps=three@0.187.0';
+import { buildExactData, createSignedDistance } from './mesh-exact-data.js';
 
 const OMEGA0 = 15;          // frecuencia de SIREN (30, el valor del paper, deja ondulaciones visibles en la superficie)
 const DEFAULT_BAND = 0.1;   // banda (normalizada) donde se aprende la distancia
@@ -34,12 +33,6 @@ const BATCH = 512;
 const TRAIN_SAMPLES = 200000;
 const TEST_SAMPLES = 20000;
 
-const SIGN_DIRECTIONS = [
-  new Vector3(0.83, 0.47, 0.31).normalize(),
-  new Vector3(-0.29, 0.86, -0.42).normalize(),
-  new Vector3(0.38, -0.33, 0.86).normalize()
-];
-
 // PRNG determinista: el mismo archivo y calidad dan la misma red
 function makeRng(seed) {
   let s = seed >>> 0;
@@ -47,28 +40,12 @@ function makeRng(seed) {
 }
 
 // ---------------------------------------------------------------------------
-// Muestras: distancia exacta (BVH) con signo por votación de 3 rayos
+// Muestras: distancia exacta (BVH de mesh-exact-data.js) con signo por pseudo-normal
 // ---------------------------------------------------------------------------
 function buildSampler(positions, scale) {
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(positions, 3));
-  const bvh = new MeshBVH(geometry);
-  const p = new Vector3();
-  const ray = new Ray();
-  const closest = {};
+  const signedDistance = createSignedDistance(buildExactData(positions));
   // Distancia normalizada en un punto normalizado
-  return (x, y, z) => {
-    p.set(x * scale, y * scale, z * scale);
-    const dist = bvh.closestPointToPoint(p, closest).distance;
-    let insideVotes = 0;
-    for (const dir of SIGN_DIRECTIONS) {
-      ray.origin.copy(p);
-      ray.direction.copy(dir);
-      const hit = bvh.raycastFirst(ray, DoubleSide);
-      if (hit && hit.face.normal.dot(dir) > 0) insideVotes++;
-    }
-    return (insideVotes >= 2 ? -dist : dist) / scale;
-  };
+  return (x, y, z) => signedDistance(x * scale, y * scale, z * scale) / scale;
 }
 
 // Puntos sobre la superficie (por área) con un desplazamiento gaussiano, para concentrar

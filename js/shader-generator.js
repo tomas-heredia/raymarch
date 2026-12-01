@@ -169,6 +169,19 @@ void meshTri(vec3 p, vec3 a, vec3 b, vec3 c, inout float d2, inout float w)
     return s;
   }
 
+  // El decimal más corto que vuelve al mismo float32 (sin pérdida; a lo sumo 9 dígitos)
+  function fmtExact(n) {
+    const num = Math.fround(Number(n));
+    if (!Number.isFinite(num) || num === 0) return '0.0';
+    let s;
+    for (let p = 6; p <= 9; p++) {
+      s = String(Number(num.toPrecision(p)));
+      if (Math.fround(Number(s)) === num) break;
+    }
+    if (!/[.e]/.test(s)) s += '.0';
+    return s;
+  }
+
   /** Cantidad de triángulos útiles (no degenerados) de un Float32Array de posiciones. */
   function countMeshTriangles(tris) {
     return listMeshTriangles(tris).length;
@@ -242,6 +255,149 @@ float ${fn}(vec3 p)
   }
 
   // --------------------------------------------------------------------------
+  // Modo triángulos por clusters ("GLSL completo", mallas cerradas): misma distancia exacta que
+  // la vista exacta del editor, sin texturas ni arrays (GLSL ES 1.00).
+  //  - Vértices únicos (posición + pseudo-normal), índices por triángulo y clusters de <= 16
+  //    triángulos (hojas del BVH de js/mesh-exact-data.js, buildClusteredMesh) en árboles de if.
+  //  - Un solo bucle: cada vuelta lee la cabecera de un cluster o evalúa un triángulo. Un
+  //    cluster con la caja más lejos que la mejor distancia se saltea entero (mismo resultado):
+  //    se evalúan ~40-50 triángulos en vez de todos. Un bucle (y no clusters -> triángulos
+  //    anidados) compila ~30 % más rápido en Chrome/D3D11 (tools/compile-bench.html).
+  //  - Signo por pseudo-normal: de vértice (guardada) o de cara. En una arista empatan las dos
+  //    caras vecinas y signo(n1·v + n2·v) = signo del término de mayor módulo: se queda ese.
+  //  - Cada función de datos aparece una sola vez (D3D las copia en cada llamada) y los bucles
+  //    cortan con 'time' para que no se desenrollen. Coordenadas con fmtExact (float32 exacto).
+  // tools/test-exact-sdf.js prueba una réplica en JS (clusterSdf) contra fuerza bruta.
+  // --------------------------------------------------------------------------
+  function generateMeshClusterFunction(meshId, info) {
+    const fn = `sdMesh_${meshId}`;
+    const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
+    const M = info.clusterMesh;
+    // Simetría (info.symmetry, de buildSymmetricClusterMesh): M es solo la cuña y el punto se pliega
+    // hacia ella antes de buscar (gemelo de foldSymmetry en mesh-exact-data.js)
+    const S = info.symmetry;
+    let symFold = '', symNote = '';
+    if (S) {
+      const [u, v] = { y: ['x', 'z'], x: ['y', 'z'], z: ['x', 'y'] }[S.axis];
+      const w = 2 * Math.PI / S.n;
+      const fold = S.mirror
+        ? `        a = mod(a, ${fmtPrecise(w)});
+        if (a > ${fmtPrecise(w / 2)}) a = ${fmtPrecise(w)} - a; // espejo`
+        : `        a -= ${fmtPrecise(w)} * floor(a / ${fmtPrecise(w)} + 0.5);`;
+      symFold = `    // Simetría: ${S.n === 1 ? 'espejo por el eje ' + S.axis.toUpperCase() : `${S.n} pliegues alrededor de ${S.axis.toUpperCase()}${S.mirror ? ' con espejo' : ''}`}: se pliega p hacia la cuña guardada
+    float sr = length(p.${u}${v});
+    if (sr > 1e-12)
+    {
+        float a = atan(p.${v}, p.${u}) - ${fmtPrecise(S.phi0)};
+${fold}
+        a += ${fmtPrecise(S.phi0)};
+        p.${u} = sr * cos(a);
+        p.${v} = sr * sin(a);
+    }`;
+      symNote = ` · plegada por simetría (${S.keptTriangles} de ${S.totalTriangles} triángulos)`;
+    }
+    const V = M.vertices.length / 3, N = M.triangles.length / 3, K = M.clusters.length / 8;
+    const v3 = (a, o) => `vec3(${fmtExact(a[o])}, ${fmtExact(a[o + 1])}, ${fmtExact(a[o + 2])})`;
+    const n3 = (a, o) => `vec3(${fmtCompact(a[o])}, ${fmtCompact(a[o + 1])}, ${fmtCompact(a[o + 2])})`; // normales: solo dan el signo
+    function tree(lo, hi, ind, leaf) {
+      if (lo === hi) return `${ind}${leaf(lo)}`;
+      const mid = (lo + hi) >> 1;
+      return `${ind}if (i <= ${mid})\n${ind}{\n${tree(lo, mid, ind + '    ', leaf)}\n${ind}}\n${ind}else\n${ind}{\n${tree(mid + 1, hi, ind + '    ', leaf)}\n${ind}}`;
+    }
+    const T = M.triangles, C = M.clusters;
+    const G = M.startGrid;
+    const SM = M.startMin;
+    const SI = M.startMax.map((v, k) => (v > SM[k] ? G / (v - SM[k]) : 0)); // eje sin espesor: celda 0
+    const h = info.halfSize;
+    const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
+    const brk = '+ int(min(time, 0.0))'; // siempre 0: evita que el compilador desenrolle
+    return `// Malla '${label}': ${V} vértices (posición + pseudo-normal), espacio local (origen = centro del bounding box)
+void meshVert_${meshId}(int i, out vec3 v, out vec3 n)
+{
+${tree(0, V - 1, '    ', k => `v = ${v3(M.vertices, 3 * k)}; n = ${n3(M.vertexNormals, 3 * k)};`)}
+}
+
+// Malla '${label}': ${N} triángulos (índices de vértice), ordenados por cluster
+void meshTriIdx_${meshId}(int i, out int a, out int b, out int c)
+{
+${tree(0, N - 1, '    ', k => `a = ${T[3 * k]}; b = ${T[3 * k + 1]}; c = ${T[3 * k + 2]};`)}
+}
+
+// Malla '${label}': ${K} clusters (caja, primer triángulo, cantidad)
+void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n)
+{
+${tree(0, K - 1, '    ', k => `mn = ${v3(C, 8 * k)}; mx = ${v3(C, 8 * k + 4)}; s = ${Math.round(C[8 * k + 3])}; n = ${Math.round(C[8 * k + 7])};`)}
+}
+
+// Malla '${label}': cluster por donde arrancar en cada celda de ${G}x${G}x${G} del bounding box
+int meshStart_${meshId}(int i)
+{
+${tree(0, G * G * G - 1, '    ', k => `return ${M.startCluster[k]};`)}
+    return 0;
+}
+
+float ${fn}(vec3 p)
+{
+    // Malla '${label}': ${N} triángulos exactos en ${K} clusters (sin textura)${symNote}
+    // Lejos del bounding box alcanza con la distancia a la caja (cota inferior: el raymarching sigue siendo seguro)
+    vec3 bq = abs(p) - ${vec3Precise(h)};
+    float bd = length(max(bq, 0.0));
+    if (bd > ${fmtCompact(margin)}) return bd;
+${symFold}
+    vec3 mn, mx;
+    int cs, cn;
+    float best = 1e20;
+    float bestS = 0.0;
+    vec3 a, b, cc, na, nb, nc, v, n;
+    int ia, ib, ic;
+    int n3 = 3 ${brk};
+    int nIt = ${N + K} ${brk};
+    // Arrancar por el cluster del triángulo más cercano a la celda de p (tabla ${G}³) y seguir en
+    // forma cíclica: la primera distancia ya es chica y casi todos los demás clusters se podan
+    vec3 g = clamp(floor((p - ${v3(SM, 0)}) * ${v3(SI, 0)}), 0.0, ${fmtCompact(G - 1)});
+    int c = meshStart_${meshId}(int(g.x + ${fmtCompact(G)} * (g.y + ${fmtCompact(G)} * g.z)));  // próximo cluster
+    int done = 0;  // clusters ya vistos
+    int t = 0;     // próximo triángulo
+    int tEnd = 0;  // fin del cluster actual
+    // Cada vuelta: la cabecera de un cluster (si se terminó el actual) o un triángulo
+    for (int it = 0; it < ${N + K}; it++)
+    {
+        if (it >= nIt) break;
+        if (t >= tEnd)
+        {
+            if (done >= ${K}) break;
+            meshClus_${meshId}(c, mn, mx, cs, cn);
+            done++;
+            c++;
+            if (c >= ${K}) c = 0;
+            vec3 q = max(max(mn - p, 0.0), p - mx);
+            // Caja más lejos que la mejor distancia: ningún triángulo de adentro puede mejorar
+            if (dot(q, q) > best * 1.0001 + 1e-12) { t = 0; tEnd = 0; } else { t = cs; tEnd = cs + cn; }
+            continue;
+        }
+        meshTriIdx_${meshId}(t, ia, ib, ic);
+        t++;
+        for (int k = 0; k < 3; k++)
+        {
+            if (k >= n3) break;
+            meshVert_${meshId}(k == 0 ? ia : (k == 1 ? ib : ic), v, n);
+            if (k == 0) { a = v; na = n; } else if (k == 1) { b = v; nb = n; } else { cc = v; nc = n; }
+        }
+        int feat;
+        vec3 cp = meshClosestPt(p, a, b, cc, feat);
+        vec3 w = p - cp;
+        float d2 = dot(w, w);
+        vec3 sn = feat == 1 ? na : (feat == 2 ? nb : (feat == 3 ? nc : normalize(cross(b - a, cc - a))));
+        float s = dot(w, sn);
+        float tol = best * 1e-4 + 1e-12;
+        if (d2 < best - tol) { best = d2; bestS = s; }
+        else if (d2 <= best + tol) { if (abs(s) > abs(bestS)) bestS = s; best = min(best, d2); }
+    }
+    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+}`;
+  }
+
+  // --------------------------------------------------------------------------
   // Modo red neuronal: SIREN entrenada en js/neural-sdf-worker.js, escrita como GLSL ES 1.00 puro.
   // Cada capa es sin(W x + b) en bloques de 4 neuronas (mat4 * vec4); los pesos van como literales,
   // así que no hay texturas ni arrays. Compila rápido (código lineal, sin bucles ni datos que buscar).
@@ -311,18 +467,174 @@ ${lines.join('\n')}
 }`;
   }
 
+  // --------------------------------------------------------------------------
+  // Modo exacto (editor, GLSL ES 3.00): distancia EXACTA a los triángulos, leída de una
+  // textura RGBA32F con un BVH (js/mesh-exact-data.js arma el layout). El signo sale de la
+  // pseudo-normal del elemento más cercano (cara, arista o vértice): exacto en mallas cerradas.
+  // Compila igual de rápido con cualquier cantidad de triángulos: los datos no van en el código.
+  // La grilla acelera de lejos: si |grilla| > 2·holgura, devuelve la grilla acotada (nunca se
+  // pasa de la superficie); cerca de la superficie, siempre la distancia exacta.
+  // tools/test-exact-sdf.js prueba una réplica en JS de este recorrido contra fuerza bruta.
+  // --------------------------------------------------------------------------
+  const MESH_EXACT_HELPER = `// Punto más cercano de un triángulo (Ericson, Real-Time Collision Detection 5.1.5)
+// feat: 0 cara, 1..3 vértice A/B/C, 4..6 arista AB/BC/CA
+vec3 meshClosestPt(vec3 p, vec3 a, vec3 b, vec3 c, out int feat)
+{
+    vec3 ab = b - a, ac = c - a, ap = p - a;
+    float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) { feat = 1; return a; }
+    vec3 bp = p - b;
+    float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) { feat = 2; return b; }
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) { feat = 4; return a + ab * (d1 / (d1 - d3)); }
+    vec3 cp = p - c;
+    float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) { feat = 3; return c; }
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) { feat = 6; return a + ac * (d2 / (d2 - d6)); }
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0) { feat = 5; return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))); }
+    float denom = 1.0 / (va + vb + vc);
+    feat = 0;
+    return a + ab * (vb * denom) + ac * (vc * denom);
+}`;
+
+  const MESH_DATA_WIDTH_LOG2 = 10; // 1024 texels de ancho (MESH_DATA_WIDTH en mesh-exact-data.js)
+  const MESH_LEAF_SIZE = 4;        // MESH_LEAF_SIZE en mesh-exact-data.js
+  const MESH_STACK_SIZE = 48;      // MESH_STACK_SIZE en mesh-exact-data.js
+
+  function generateMeshExactFunction(meshId, info) {
+    const fn = `sdMesh_${meshId}`;
+    const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
+    const { min, size, dims } = info.grid;
+    const ex = info.exact;
+    const tex = `uMeshData_${meshId}`;
+    const data = `meshData_${meshId}`;
+    // |grilla - exacta| <= √3·vóxel (interpolación trilineal de una función 1-Lipschitz)
+    const slack = 1.7321 * ex.voxel;
+    const h = info.halfSize;
+    const maxIt = ex.nodeCount + 1; // cada nodo sale de la pila a lo sumo una vez
+    return {
+      uniform: `uniform highp sampler3D uMeshSdf_${meshId};\nuniform highp sampler2D ${tex};`,
+      glsl: `vec4 ${data}(int k)
+{
+    return texelFetch(${tex}, ivec2(k & ${(1 << MESH_DATA_WIDTH_LOG2) - 1}, k >> ${MESH_DATA_WIDTH_LOG2}), 0);
+}
+
+float meshBoxD2_${meshId}(vec3 p, int ni)
+{
+    vec3 q = max(max(${data}(2 * ni).xyz - p, 0.0), p - ${data}(2 * ni + 1).xyz);
+    return dot(q, q);
+}
+
+// Malla '${label}': distancia exacta a ${ex.triCount} triángulos (BVH de ${ex.nodeCount} nodos en textura)
+// p en coordenadas del editor
+float meshExact_${meshId}(vec3 p)
+{
+    int stack[${MESH_STACK_SIZE}];
+    int sp = 1;
+    stack[0] = 0;
+    float best = 1e20;
+    vec3 bestCp = p;
+    int bestTri = 0;
+    int bestFeat = 0;
+    int itMax = ${maxIt} + int(min(time, 0.0)); // evita que el compilador desenrolle el bucle
+    int leafMax = ${MESH_LEAF_SIZE} + int(min(time, 0.0));
+    for (int it = 0; it < ${maxIt}; it++)
+    {
+        if (it >= itMax || sp == 0) break;
+        sp--;
+        int ni = stack[sp];
+        vec4 n0 = ${data}(2 * ni);
+        vec4 n1 = ${data}(2 * ni + 1);
+        vec3 q = max(max(n0.xyz - p, 0.0), p - n1.xyz);
+        if (dot(q, q) >= best) continue;
+        int count = int(n1.w + 0.5);
+        if (count > 0)
+        {
+            int start = int(n0.w + 0.5);
+            for (int j = 0; j < ${MESH_LEAF_SIZE}; j++)
+            {
+                if (j >= count || j >= leafMax) break;
+                int k = ${ex.triBase} + 9 * (start + j);
+                int feat;
+                vec3 cp = meshClosestPt(p, ${data}(k).xyz, ${data}(k + 1).xyz, ${data}(k + 2).xyz, feat);
+                vec3 d = p - cp;
+                float d2 = dot(d, d);
+                if (d2 < best) { best = d2; bestCp = cp; bestTri = start + j; bestFeat = feat; }
+            }
+        }
+        else
+        {
+            // Primero el hijo más cercano (se apila último)
+            int l = ni + 1;
+            int r = int(n0.w + 0.5);
+            bool leftFirst = meshBoxD2_${meshId}(p, l) < meshBoxD2_${meshId}(p, r);
+            stack[sp] = leftFirst ? r : l;
+            stack[sp + 1] = leftFirst ? l : r;
+            sp += 2;
+        }
+    }
+    // Signo: pseudo-normal del elemento más cercano (texels 3..5 vértices, 6..8 aristas)
+    int k = ${ex.triBase} + 9 * bestTri;
+    vec3 a = ${data}(k).xyz;
+    vec3 n = bestFeat == 0 ? cross(${data}(k + 1).xyz - a, ${data}(k + 2).xyz - a) : ${data}(k + 2 + bestFeat).xyz;
+    return (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+}
+
+float ${fn}(vec3 p)
+{
+    // Malla '${label}': exacta cerca de la superficie, grilla ${dims[0]}x${dims[1]}x${dims[2]} (R32F) de lejos
+    const vec3 gmin = ${vec3Precise(min)};
+    const vec3 gsize = ${vec3Precise(size)};
+    const vec3 res = vec3(${fmt(dims[0])}, ${fmt(dims[1])}, ${fmt(dims[2])});
+    vec3 q = clamp(p, gmin, gmin + gsize);
+    // Fuera de la grilla: distancia a la caja de la malla (cota inferior; la malla está adentro)
+    if (q != p) return length(max(abs(p) - ${vec3Precise(h)}, 0.0));
+    vec3 g = (q - gmin) / gsize * (res - 1.0);
+    ivec3 i = ivec3(min(floor(g), res - 2.0));
+    vec3 f = g - vec3(i);
+    float c000 = texelFetch(uMeshSdf_${meshId}, i, 0).r;
+    float c100 = texelFetch(uMeshSdf_${meshId}, i + ivec3(1, 0, 0), 0).r;
+    float c010 = texelFetch(uMeshSdf_${meshId}, i + ivec3(0, 1, 0), 0).r;
+    float c110 = texelFetch(uMeshSdf_${meshId}, i + ivec3(1, 1, 0), 0).r;
+    float c001 = texelFetch(uMeshSdf_${meshId}, i + ivec3(0, 0, 1), 0).r;
+    float c101 = texelFetch(uMeshSdf_${meshId}, i + ivec3(1, 0, 1), 0).r;
+    float c011 = texelFetch(uMeshSdf_${meshId}, i + ivec3(0, 1, 1), 0).r;
+    float c111 = texelFetch(uMeshSdf_${meshId}, i + ivec3(1, 1, 1), 0).r;
+    float d = mix(mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y),
+                  mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y), f.z);
+    // Lejos de la superficie la grilla alcanza: se acerca a cero por la holgura (√3·vóxel)
+    const float slack = ${fmtPrecise(slack)};
+    if (abs(d) > 2.0 * slack) return d - sign(d) * slack;
+    return meshExact_${meshId}(p + ${vec3Precise(ex.center)});
+}`
+    };
+  }
+
   /**
    * info = { name, status: 'ready' | 'baking' | 'error', halfSize: {x,y,z},
    *          grid?: { min: {x,y,z} (local), size: {x,y,z}, dims: [nx, ny, nz] },
    *          triangles?: Float32Array (local, para exportar),
    *          neural?: { layers, scale, band, lipschitz, metrics, arch } (red entrenada),
-   *          view?: 'grid' | 'neural' (qué dibuja el editor) }
+   *          exact?: { center: {x,y,z} (editor), voxel, nodeCount, triBase, triCount } (datos exactos en textura),
+   *          view?: 'exact' | 'grid' | 'neural' (qué dibuja el editor) }
    * mode: 'grid' (editor) | 'export' (GLSL completo: red si hay, si no triángulos; sin texturas)
    */
   function meshRepresentation(info, mode) {
     if (!info) return 'missing';
-    if (mode === 'export') return info.neural ? 'neural' : info.triangles ? 'triangles' : 'grid';
-    return info.view === 'neural' && info.neural ? 'neural' : 'grid';
+    // export: quien llama elige (app.js: triángulos exactos si entran, si no la red)
+    if (mode === 'export') return info.triangles || info.clusterMesh ? 'triangles' : info.neural ? 'neural' : 'grid';
+    if (info.view === 'neural' && info.neural) return 'neural';
+    if (info.view !== 'grid' && info.exact && info.status === 'ready' && info.grid) return 'exact';
+    return 'grid';
+  }
+
+  // El modo clusters necesita una malla cerrada (el signo por pseudo-normal lo supone)
+  function usesClusters(info) {
+    const M = info && info.clusterMesh;
+    return !!(M && M.triangles.length && !M.openEdges && !M.nonManifoldEdges);
   }
 
   /** Devuelve { uniform, glsl }. */
@@ -331,7 +643,11 @@ ${lines.join('\n')}
     const label = String(info?.name || meshId).replace(/[\r\n]+/g, ' ');
     const rep = meshRepresentation(info, mode);
     if (rep === 'neural') return { uniform: null, glsl: generateMeshNeuralFunction(meshId, info) };
-    if (rep === 'triangles') return { uniform: null, glsl: generateMeshTrianglesFunction(meshId, info) };
+    if (rep === 'exact') return generateMeshExactFunction(meshId, info);
+    if (rep === 'triangles') {
+      // Malla cerrada: clusters + pseudo-normales (exacto y rápido). Abierta: winding number sobre todos.
+      return { uniform: null, glsl: usesClusters(info) ? generateMeshClusterFunction(meshId, info) : generateMeshTrianglesFunction(meshId, info) };
+    }
     if (!info) {
       return {
         uniform: null,
@@ -657,9 +973,11 @@ ${lines.join('\n')}
     const meshUniforms = [];
     const usedMeshIds = [...new Set(enabledNodes.filter(n => n.type === 'mesh').map(n => n.meshId))];
     const meshReps = usedMeshIds.map(id => meshRepresentation(meshInfos[id], meshMode));
-    if (meshReps.includes('triangles')) funcBlocks.push(MESH_TRI_HELPER);
-    // Red o triángulos: normal() en bucle para que de() aparezca una sola vez (compila mucho más rápido)
-    const triangleMeshes = meshReps.includes('triangles') || meshReps.includes('neural');
+    const triIds = usedMeshIds.filter((id, i) => meshReps[i] === 'triangles');
+    if (triIds.some(id => !usesClusters(meshInfos[id]))) funcBlocks.push(MESH_TRI_HELPER);
+    if (meshReps.includes('exact') || triIds.some(id => usesClusters(meshInfos[id]))) funcBlocks.push(MESH_EXACT_HELPER);
+    // Red, triángulos o exacta: normal() en bucle para que de() aparezca una sola vez (compila mucho más rápido)
+    const triangleMeshes = meshReps.includes('triangles') || meshReps.includes('neural') || meshReps.includes('exact');
     usedMeshIds.forEach(meshId => {
       const { uniform, glsl } = generateMeshFunction(meshId, meshInfos[meshId], meshMode);
       if (uniform) meshUniforms.push(uniform);
@@ -822,8 +1140,19 @@ ${lines.join('\n')}
     const header = glsl300
       ? `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler3D;`
-      : `#ifdef GL_ES
+      : triangleMeshes
+        // Mallas en GLSL ES 1.00 (triángulos, red): distancias exactas necesitan highp si existe
+        ? `#ifdef GL_ES
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+precision highp int;
+#else
+precision mediump float;
+#endif
+#endif`
+        : `#ifdef GL_ES
 precision mediump float;
 #endif`;
     const fragOut = glsl300 ? 'fragColor' : 'gl_FragColor';

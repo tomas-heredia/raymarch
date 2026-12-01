@@ -1,29 +1,26 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Web Worker: malla -> SDF en grilla 3D (three-mesh-bvh)
+// IQ-SDF SUPREME ENGINE — Web Worker: malla -> SDF en grilla 3D + datos exactos
 //
-// Los workers NO usan el import map de la página, así que three y three-mesh-bvh se
-// importan con URL completa desde esm.sh, con three fijado a la misma versión (0.187.0).
+// Arma el BVH y las pseudo-normales de mesh-exact-data.js (sin dependencias, así el
+// horneado funciona sin conexión) y con ellos:
+//   - la grilla: distancia exacta y signo por pseudo-normal en cada vóxel, idénticos
+//     a los que calcula el shader (en la vista exacta la grilla solo acelera de lejos);
+//   - los datos exactos que el renderer sube como textura RGBA32F (uMeshData_<id>).
 //
 // Mensaje de entrada: { jobId, positions: Float32Array (triángulos sin indexar, en
 //   coordenadas del editor), resolution: vóxeles del eje más largo }
 // Mensajes de salida:
 //   { type: 'progress', jobId, progress: 0..1 }
-//   { type: 'done', jobId, data: Float32Array, dims: [nx, ny, nz], min: {x,y,z}, voxel, ms }
+//   { type: 'done', jobId, data: Float32Array, dims: [nx, ny, nz], min: {x,y,z}, voxel, ms,
+//     exact: resultado de buildExactData (BVH + triángulos para la distancia exacta en GPU),
+//     cluster: resultado de buildClusteredMesh en espacio local (para el "GLSL completo"),
+//     symmetric: resultado de buildSymmetricClusterMesh (cuña + simetría con su error) o null }
 //   { type: 'error', jobId, message }
 // data[x + nx * (y + ny * z)] = distancia con signo (negativa adentro) en el punto
 //   min + (x, y, z) * voxel, en coordenadas del editor.
 // ============================================================================
 
-import { BufferGeometry, BufferAttribute, Vector3, Ray, DoubleSide } from 'https://esm.sh/three@0.187.0';
-import { MeshBVH } from 'https://esm.sh/three-mesh-bvh@0.10.0?deps=three@0.187.0';
-
-// Direcciones de los rayos para decidir el signo. No alineadas con los ejes, para no
-// rozar aristas ni caras paralelas a la grilla (las mallas de Blender suelen estar alineadas).
-const SIGN_DIRECTIONS = [
-  new Vector3(0.83, 0.47, 0.31).normalize(),
-  new Vector3(-0.29, 0.86, -0.42).normalize(),
-  new Vector3(0.38, -0.33, 0.86).normalize()
-];
+import { buildExactData, createSignedDistance, buildClusteredMesh, buildSymmetricClusterMesh } from './mesh-exact-data.js';
 
 // Margen alrededor del bounding box, en fracción del eje más largo.
 const MARGIN_FRACTION = 0.1;
@@ -57,32 +54,36 @@ function bake({ jobId, positions, resolution }) {
   // Centrar la grilla sobre el bbox en cada eje (los ejes cortos sobran un poco de margen).
   const gmin = size.map((s, k) => min[k] + s / 2 - ((dims[k] - 1) * voxel) / 2);
 
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(positions, 3));
-  const bvh = new MeshBVH(geometry);
+  const exact = buildExactData(positions);
+  const signedDistance = createSignedDistance(exact);
+
+  // Para el "GLSL completo": malla indexada en clusters, en espacio local (origen = centro del bbox)
+  const local = new Float32Array(positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let k = 0; k < 3; k++) local[i + k] = positions[i + k] - (min[k] + max[k]) / 2;
+  }
+  const cluster = buildClusteredMesh(local);
+  // Versión plegada por simetría (null si no hay): mucho menos código, con el error medido
+  const symmetric = buildSymmetricClusterMesh(local);
 
   const [nx, ny, nz] = dims;
   const data = new Float32Array(nx * ny * nz);
-  const p = new Vector3();
-  const ray = new Ray();
-  const closest = {};
   let lastReport = 0;
 
+  // El SDF es 1-Lipschitz: |d| del vóxel vecino + un vóxel acota |d| del siguiente.
+  // Esa cota poda casi todo el BVH y el resultado es idéntico (signedDistance la verifica).
+  const step = voxel * 1.0001;
   for (let z = 0; z < nz; z++) {
+    const pz = gmin[2] + z * voxel;
     for (let y = 0; y < ny; y++) {
+      const py = gmin[1] + y * voxel;
+      const row = nx * (y + ny * z);
+      // Primer vóxel de la fila: vecino en y (misma z) o en z
+      let prev = y > 0 ? Math.abs(data[row - nx]) : z > 0 ? Math.abs(data[row - nx * ny]) : Infinity;
       for (let x = 0; x < nx; x++) {
-        p.set(gmin[0] + x * voxel, gmin[1] + y * voxel, gmin[2] + z * voxel);
-        const dist = bvh.closestPointToPoint(p, closest).distance;
-
-        // Signo por mayoría: un rayo que primero choca una cara "de espaldas" sale desde adentro.
-        let insideVotes = 0;
-        for (const dir of SIGN_DIRECTIONS) {
-          ray.origin.copy(p);
-          ray.direction.copy(dir);
-          const hit = bvh.raycastFirst(ray, DoubleSide);
-          if (hit && hit.face.normal.dot(dir) > 0) insideVotes++;
-        }
-        data[x + nx * (y + ny * z)] = insideVotes >= 2 ? -dist : dist;
+        const d = signedDistance(gmin[0] + x * voxel, py, pz, prev + step);
+        data[row + x] = d;
+        prev = Math.abs(d);
       }
     }
     const now = performance.now();
@@ -94,6 +95,9 @@ function bake({ jobId, positions, resolution }) {
 
   return {
     data,
+    exact,
+    cluster,
+    symmetric,
     dims,
     min: { x: gmin[0], y: gmin[1], z: gmin[2] },
     voxel,
@@ -105,7 +109,9 @@ self.onmessage = e => {
   const { jobId } = e.data;
   try {
     const result = bake(e.data);
-    self.postMessage({ type: 'done', jobId, ...result }, [result.data.buffer]);
+    const c = result.cluster;
+    self.postMessage({ type: 'done', jobId, ...result },
+      [result.data.buffer, result.exact.data.buffer, c.vertices.buffer, c.vertexNormals.buffer, c.triangles.buffer, c.clusters.buffer]);
   } catch (err) {
     self.postMessage({ type: 'error', jobId, message: String(err && err.message || err) });
   }
