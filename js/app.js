@@ -16,7 +16,9 @@ window.SDFApp = (function () {
   // el inspector muestra la malla y no se dibuja el gizmo del nodo.
   let selectedMeshId = null;
   let manualEditMode = false;
-  let currentShaderCode = '';
+  let currentShaderCode = '';   // lo que se muestra, copia y exporta (cámara como literales)
+  let renderCode = '';          // lo que compila el editor (cámara en uniforms)
+  let cameraIdleTimer = null;
   let leftTab = 'hierarchy'; // 'hierarchy' | 'catalog' | 'globals'
 
   // Viewport camera interaction state
@@ -86,9 +88,26 @@ window.SDFApp = (function () {
     requestAnimationFrame(animate);
   }
 
+  // La cámara se movió (órbita, paneo, rueda): el shader del editor la lee de uniforms, así que no se
+  // recompila en cada evento. Mientras dura el movimiento se dibuja a menos resolución si va lento; al
+  // quedarse quieta 250 ms se actualiza el código del panel (cámara como literales) y vuelve la resolución.
+  function cameraMoved() {
+    if (leftTab === 'globals') renderLeftPanel();
+    if (manualEditMode) return; // en edición manual la cámara está escrita en el código del usuario
+    Renderer.setInteractive(true);
+    clearTimeout(cameraIdleTimer);
+    cameraIdleTimer = setTimeout(() => {
+      Renderer.setInteractive(false);
+      recompileSceneShader();
+    }, 250);
+  }
+
   function recompileSceneShader( updateTextarea = true ) {
     if (!manualEditMode) {
-      currentShaderCode = generateMasterShader(scene, { meshes: getMeshShaderInfos() });
+      const meshes = getMeshShaderInfos();
+      currentShaderCode = generateMasterShader(scene, { meshes });
+      // El editor compila la versión con la cámara en uniforms: moverla no recompila (ver cameraMoved)
+      renderCode = generateMasterShader(scene, { meshes, cameraUniforms: true });
       if (updateTextarea) {
         const area = document.getElementById('shaderCodeArea');
         if (area) area.value = currentShaderCode;
@@ -96,9 +115,10 @@ window.SDFApp = (function () {
     } else {
       const area = document.getElementById('shaderCodeArea');
       if (area) currentShaderCode = area.value;
+      renderCode = currentShaderCode;
     }
 
-    const res = Renderer.updateFragmentShader(currentShaderCode);
+    const res = Renderer.updateFragmentShader(renderCode);
     const errBanner = document.getElementById('shaderErrorBanner');
     const dot = document.getElementById('shaderStatusDot');
     const statusTxt = document.getElementById('shaderStatusText');
@@ -348,7 +368,9 @@ window.SDFApp = (function () {
     for (const file of files) {
       showToast(`Leyendo ${file.name}…`, 'info', 0);
       try {
-        imported.push(MeshStore.add(await mod.parseMeshFile(file)));
+        const mesh = MeshStore.add(await mod.parseMeshFile(file));
+        if (mesh.texture) Renderer.uploadMeshTexture(mesh.id, mesh.texture);
+        imported.push(mesh);
       } catch (err) {
         if (err instanceof mod.MeshImportError) {
           errors.push(err.message);
@@ -441,8 +463,26 @@ window.SDFApp = (function () {
     cam.pos.y = Number((orbitTarget.y - fy * dist).toFixed(4));
     cam.pos.z = Number((orbitTarget.z - fz * dist).toFixed(4));
 
+    // El raymarching corta en maxdist: tiene que llegar hasta el fondo de lo encuadrado
+    const need = Math.ceil((dist + 2 * radius) / 10) * 10;
+    if (!(Number(scene.globals.maxdist) >= need)) scene.globals.maxdist = need;
+
     if (leftTab === 'globals') renderLeftPanel();
     recompileSceneShader();
+  }
+
+  // Encuadra la malla como está en la escena (posición, tamaño y escala del nodo): el nodo seleccionado
+  // si es de esta malla, si no el primero activo; sin nodos, el bounding box del archivo.
+  function frameMesh(mesh) {
+    const nodes = scene.nodes.filter(n => n.type === 'mesh' && n.meshId === mesh.id);
+    const node = nodes.find(n => n.id === selectedNodeId) || nodes.find(n => n.enabled !== false) || nodes[0];
+    if (!node) { frameBBox(mesh.bbox); return; }
+    const s = mesh.bbox.size;
+    const orig = Math.max(s.x, s.y, s.z) || 1;
+    const k = (Number(node.params.size) > 0 ? Number(node.params.size) : orig) / orig;
+    const sc = a => k * (Number(node.params['s' + a]) || 1);
+    // El radio de la esfera que encierra la caja no depende de la rotación
+    frameBBox({ center: { ...node.position }, size: { x: s.x * sc('x'), y: s.y * sc('y'), z: s.z * sc('z') } });
   }
 
   // --------------------------------------------------------------------------
@@ -456,8 +496,13 @@ window.SDFApp = (function () {
       return;
     }
     const positions = MeshStore.getEditorPositions(meshId);
+    const normals = MeshStore.getEditorNormals(meshId);
+    const colors = mesh.colors ? mesh.colors.slice() : null; // se transfiere al worker
+    // Textura (solo la vista exacta): UV por esquina y capa por triángulo; el "GLSL completo" usa
+    // exportColors (colores con la textura muestreada en las esquinas)
+    const tex = mesh.uvs ? { uvs: mesh.uvs.slice(), triLayers: mesh.triLayers.slice(), exportColors: mesh.exportColors.slice() } : null;
     MeshStore.setSdf(meshId, { status: 'baking', progress: 0 });
-    SDFBaker.bake(meshId, positions, mesh.sdfResolution, {
+    SDFBaker.bake(meshId, positions, normals, colors, tex, mesh.sdfResolution, { maxTextureSize: Renderer.getMaxTextureSize(), closeHoles: mesh.closeHoles }, {
       onProgress: progress => {
         MeshStore.setSdf(meshId, { progress }, { silent: true });
         updateSdfProgressUI(meshId, progress);
@@ -466,11 +511,18 @@ window.SDFApp = (function () {
         if (!MeshStore.get(meshId)) return; // se quitó mientras se generaba
         const [nx, ny, nz] = result.dims;
         // Primero la textura, después el estado: así el shader que declara el sampler ya la encuentra.
-        Renderer.uploadMeshSdf(meshId, result.data, nx, ny, nz, result.exact);
+        // false: los datos exactos no entran en la GPU (lado máximo de textura o memoria); queda la grilla
+        const exactGpu = Renderer.uploadMeshSdf(meshId, result.data, nx, ny, nz, result.exact) !== false;
+        if (!exactGpu) {
+          const ex = result.exact;
+          showToast(`"${MeshStore.get(meshId).name}": la vista exacta no entra en esta GPU (${formatCount(ex.triCount)} triángulos, textura de ${ex.width} × ${ex.height}, máximo ${Renderer.getMaxTextureSize()}). Se ve la grilla 3D.`, 'error', 12000);
+        }
         MeshStore.setSdf(meshId, {
+          exactGpu,
           status: 'ready', dims: result.dims, min: result.min, voxel: result.voxel, data: result.data, ms: result.ms,
           exact: result.exact,
           cluster: result.cluster,
+          clusterVariants: result.clusterVariants,
           symmetric: result.symmetric
         });
       },
@@ -506,7 +558,7 @@ window.SDFApp = (function () {
     const quality = mesh.neuralQuality;
     const q = MeshStore.NEURAL_QUALITIES[quality];
     MeshStore.setNeural(meshId, { status: 'training', progress: 0, phase: 'sampling', quality });
-    SDFBaker.train(meshId, MeshStore.getLocalPositions(meshId), q, {
+    SDFBaker.train(meshId, MeshStore.getLocalPositions(meshId), { ...q, closeHoles: mesh.closeHoles }, {
       onProgress: (progress, phase) => {
         MeshStore.setNeural(meshId, { progress, phase }, { silent: true });
         updateNeuralProgressUI(meshId, progress, phase);
@@ -545,6 +597,7 @@ window.SDFApp = (function () {
     SDFBaker.cancel(meshId);
     SDFBaker.cancelTraining(meshId);
     Renderer.deleteMeshSdf(meshId);
+    Renderer.deleteMeshTexture(meshId);
     MeshStore.remove(meshId); // onChange re-renderiza; los nodos que la usan quedan sin geometría
   }
 
@@ -563,15 +616,28 @@ window.SDFApp = (function () {
           size: { x: (s.dims[0] - 1) * s.voxel, y: (s.dims[1] - 1) * s.voxel, z: (s.dims[2] - 1) * s.voxel },
           dims: s.dims
         } : null,
-        exact: s.status === 'ready' && s.exact ? {
+        // Sin la textura exacta en la GPU (exactGpu false) el generador usa la grilla
+        exact: s.status === 'ready' && s.exact && s.exactGpu !== false ? {
           center: { x: c.x, y: c.y, z: c.z },
           voxel: s.voxel,
           nodeCount: s.exact.nodeCount,
+          vertBase: s.exact.vertBase,
           triBase: s.exact.triBase,
+          triStride: s.exact.triStride,
+          shadeBase: s.exact.shadeBase || 0,
+          colorBase: s.exact.colorBase || 0,
+          widthLog2: s.exact.widthLog2 || 10,
+          hasColors: !!s.exact.hasColors,
+          uvBase: s.exact.uvBase || 0,
           triCount: s.exact.triCount
         } : null,
         neural: m.neural.status === 'ready' ? m.neural : null,
-        view: m.view
+        view: m.view,
+        shading: m.shading,
+        colorMode: m.colorMode,
+        meanColor: m.meanColor,
+        // Textura de color (solo el editor): lado mayor, para elegir el mipmap
+        texture: m.texture ? { size: Math.max(m.texture.width, m.texture.height), layers: m.texture.layers } : null
       };
     });
     return infos;
@@ -594,10 +660,14 @@ window.SDFApp = (function () {
   // ¿El "GLSL completo" de esta malla va plegado por simetría? 'auto': solo si el error medido es
   // despreciable (malla simétrica de verdad: idéntico); con error real, solo si el usuario lo activa.
   const SYMMETRY_EXACT_REL = 1e-5;
+  const SYMMETRY_COLOR_MAX = 2 / 255;
   function symmetryForExport(mesh) {
     const sy = mesh.sdf.status === 'ready' ? mesh.sdf.symmetric : null;
     if (!sy || mesh.symmetryExport === 'off') return null;
-    if (mesh.symmetryExport === 'on' || sy.symmetry.maxErr <= SYMMETRY_EXACT_REL * sy.symmetry.size) return sy;
+    if (mesh.symmetryExport === 'on') return sy;
+    // Con colores del archivo, también los colores tienen que ser simétricos (diferencia < 2/255)
+    const colorsOk = mesh.colorMode !== 'file' || sy.symmetry.colorErr === null || sy.symmetry.colorErr <= SYMMETRY_COLOR_MAX;
+    if (colorsOk && sy.symmetry.maxErr <= SYMMETRY_EXACT_REL * sy.symmetry.size) return sy;
     return null;
   }
 
@@ -611,7 +681,10 @@ window.SDFApp = (function () {
       const mesh = MeshStore.get(id);
       if (!mesh) continue; // malla quitada: el generador emite 1000.0
       const sym = symmetryForExport(mesh);
-      const cl = sym ? sym.cluster : mesh.sdf.status === 'ready' ? mesh.sdf.cluster : null;
+      // Normales y/o colores del archivo: la variante con los vértices partidos (más código, misma distancia)
+      const vkey = (mesh.shading === 'file' ? 'n' : '') + (mesh.colorMode === 'file' ? 'c' : '');
+      const pick = (base, variants) => (vkey && variants && variants[vkey]) || base;
+      const cl = sym ? pick(sym.cluster, sym.variants) : mesh.sdf.status === 'ready' ? pick(mesh.sdf.cluster, mesh.sdf.clusterVariants) : null;
       const closed = cl && !cl.openEdges && !cl.nonManifoldEdges;
       const n = closed ? cl.triangles.length / 3 : ShaderGenerator.countMeshTriangles(MeshStore.getLocalPositions(id));
       const max = closed ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
@@ -667,22 +740,77 @@ window.SDFApp = (function () {
   }
 
   // Nodo 'mesh' ubicado donde está la malla (su origen local es el centro del bbox).
+  // 'det' es una distancia fija del mundo (umbral de impacto y paso de las normales). Con un objeto
+  // chico (p. ej. 10 cm exportado en metros) es grueso frente a su tamaño: se redondean las aristas,
+  // la silueta engorda y las normales se tuercen (medido con chef_hat a tamaño 0,1: error de
+  // profundidad 3,3 %, normales 45° en el p95; a tamaño 3: 0,12 % y 0°). Desde det > tamaño/500.
+  const DET_MAX_FRACTION = 1 / 500;
+  function smallMeshDetWarning(size) {
+    const det = Number(scene.globals.det) || 0.001;
+    if (!(size > 0) || det <= size * DET_MAX_FRACTION) return null;
+    return `Objeto chico (${fmtLen(size)}) para "Detalle (det)" = ${det}: se pierden aristas y detalle. ` +
+      `Usá "Normalizar a 2", o bajá det (Global) a ${Number((size * DET_MAX_FRACTION).toPrecision(1))} o menos.`;
+  }
+
+  // Consejos para que el modelo llegue igual a como se ve en Blender (plegable, cerrado por defecto)
+  const BLENDER_EXPORT_TIPS = [
+    ['Aplicá los modificadores', 'Subdivision, Mirror, Bevel… Lo que no se aplica no viaja en el archivo. En OBJ, elegí las propiedades "Render" si la subdivisión de render es mayor.'],
+    ['Aplicá escala y rotación', 'Ctrl+A → All Transforms, y Shift+N (Recalculate Outside) para que las normales apunten hacia afuera.'],
+    ['Triangulá', 'OBJ: marcá "Triangulated Mesh" (o agregá el modificador Triangulate). Las caras cóncavas de más de 4 lados se rompen al importarlas.'],
+    ['Uní las piezas que se cruzan', 'Boolean Union o Voxel Remesh, si vas a usar resta, unión suave o la red neuronal: el adentro/afuera supone una sola superficie cerrada.'],
+    ['Shape keys y esqueleto', 'Se importa la forma base: aplicá las shape keys y la pose del Armature antes de exportar.'],
+    ['Objetos chicos', 'Blender exporta en metros (una taza mide 0,1). Usá "Normalizar a 2" en el nodo; si no, "Detalle (det)" es grueso y se pierden aristas.'],
+    ['Formato', 'Preferí GLB (binario). STL no guarda normales ni materiales.'],
+    ['GLSL completo', `Exacto hasta ${formatCount(FULL_GLSL_MAX_CLUSTER_TRIANGLES)} triángulos (malla cerrada); más que eso va como red neuronal (aproximada).`]
+  ];
+  function buildBlenderExportGuide() {
+    const det = document.createElement('details');
+    det.className = 'mesh-guide';
+    const sum = document.createElement('summary');
+    sum.textContent = 'Cómo exportar desde Blender para no perder calidad';
+    det.appendChild(sum);
+    const ol = document.createElement('ol');
+    for (const [head, body] of BLENDER_EXPORT_TIPS) {
+      const li = document.createElement('li');
+      const b = document.createElement('b');
+      b.textContent = head + ': ';
+      li.appendChild(b);
+      li.appendChild(document.createTextNode(body));
+      ol.appendChild(li);
+    }
+    det.appendChild(ol);
+    return det;
+  }
+
+  // Lado mayor a partir del cual una malla entra normalizada a 2 (escaneos en milímetros: 243 unidades
+  // taparían la escena y quedarían más lejos que la distancia máxima del raymarching)
+  const MESH_AUTO_NORMALIZE = 20;
+
   function addMeshNodeToScene(mesh) {
     const c = mesh.bbox.center;
-    const round = v => Number(v.toFixed(4));
+    const longest = Math.max(mesh.bbox.size.x, mesh.bbox.size.y, mesh.bbox.size.z);
+    // Como "Normalizar a 2": tamaño 2 y la posición escalada por el mismo factor (cambio de unidades)
+    const k = longest > MESH_AUTO_NORMALIZE ? 2 / longest : 1;
+    const round = v => Number((v * k).toPrecision(9));
     const node = createNode('sphere', {
       name: mesh.name,
       position: { x: round(c.x), y: round(c.y), z: round(c.z) },
-      colorConfig: { color1: '#ffbe0b' }
+      colorConfig: { color1: mesh.uniformColor || '#ffbe0b' }
     });
     node.type = 'mesh';
     node.meshId = mesh.id;
-    node.params = {};
+    node.params = k !== 1 ? { size: 2 } : {};
     scene.nodes.push(node);
     selectNode(node.id);
     switchLeftTab('hierarchy');
     renderInspector();
     recompileSceneShader();
+    if (k !== 1) {
+      frameMesh(mesh);
+      showToast(`"${mesh.name}" mide ${fmtLen(longest)} (¿milímetros?): se agregó normalizada a 2 y se encuadró. "Original" en el inspector vuelve a la escala del archivo.`, 'warn', 9000);
+    }
+    const detWarn = smallMeshDetWarning(k !== 1 ? 2 : longest);
+    if (detWarn) showToast(detWarn, 'warn', 9000);
   }
 
   function sdfBadgeHtml(mesh) {
@@ -840,8 +968,7 @@ window.SDFApp = (function () {
           orbitTarget.z += shiftZ;
         }
 
-        if (leftTab === 'globals') renderLeftPanel();
-        recompileSceneShader();
+        cameraMoved();
         return;
       }
 
@@ -873,8 +1000,7 @@ window.SDFApp = (function () {
       cam.pos.y = Number((cam.pos.y + fy * step).toFixed(3));
       cam.pos.z = Number((cam.pos.z + fz * step).toFixed(3));
 
-      if (leftTab === 'globals') renderLeftPanel();
-      recompileSceneShader();
+      cameraMoved();
     }, { passive: false });
   }
 
@@ -1030,6 +1156,7 @@ window.SDFApp = (function () {
     title.className = 'mesh-section-title';
     title.textContent = `Mallas importadas (${meshes.length})`;
     wrap.appendChild(title);
+    wrap.appendChild(buildBlenderExportGuide());
 
     if (meshes.length === 0) {
       const empty = document.createElement('div');
@@ -1066,7 +1193,7 @@ window.SDFApp = (function () {
         const actBtn = e.target.closest('[data-act]');
         if (actBtn) {
           e.stopPropagation();
-          if (actBtn.dataset.act === 'frame') frameBBox(mesh.bbox);
+          if (actBtn.dataset.act === 'frame') frameMesh(mesh);
           if (actBtn.dataset.act === 'del') removeMesh(mesh.id);
           if (actBtn.dataset.act === 'add') addMeshNodeToScene(mesh);
           return;
@@ -1218,6 +1345,8 @@ window.SDFApp = (function () {
     // 4. Lighting & Background
     container.appendChild(buildSection('Iluminación (shade) y Fondo', [
       buildVec3Row('Dirección Luz', g.lightDir, 0.1, () => recompileSceneShader()),
+      // Blender muestra el color en sRGB; sin esto las sombras salen más duras y oscuras
+      buildCheckboxRow('Salida sRGB (como Blender)', !!g.srgbOutput, v => { g.srgbOutput = v; recompileSceneShader(); }),
       buildSliderRow('Ambiente (amb)', g.ambient, 0.0, 0.6, 0.02, v => { g.ambient = v; recompileSceneShader(); }),
       buildSliderRow('Brillo Especular', g.specIntensity, 0.0, 2.0, 0.05, v => { g.specIntensity = v; recompileSceneShader(); }),
       buildSliderRow('Exponente Spec', g.specPower, 2.0, 128.0, 1.0, v => { g.specPower = v; recompileSceneShader(); }),
@@ -1416,6 +1545,13 @@ window.SDFApp = (function () {
           sizeActions.appendChild(b);
         });
         meshRows.push(sizeActions);
+        const detWarn = smallMeshDetWarning(size);
+        if (detWarn) {
+          const el = document.createElement('div');
+          el.className = 'mesh-warning';
+          el.textContent = `⚠ ${detWarn}`;
+          meshRows.push(el);
+        }
         ['x', 'y', 'z'].forEach(ax => {
           const key = 's' + ax;
           meshRows.push(buildSliderRow(`Escala ${ax.toUpperCase()}`, Number(node.params[key]) > 0 ? Number(node.params[key]) : 1,
@@ -1679,26 +1815,53 @@ window.SDFApp = (function () {
     const sdfRows = [];
     if (s.status === 'ready') {
       const ex = s.exact;
+      const exactGpu = s.exactGpu !== false;
       const viewOptions = [
-        { value: 'exact', label: 'Exacta (triángulos, BVH en GPU)' },
+        { value: 'exact', label: exactGpu ? 'Exacta (triángulos, BVH en GPU)' : 'Exacta (no entra en esta GPU: se ve la grilla)' },
         { value: 'grid', label: 'Solo grilla 3D (interpolada)' }
       ];
       if (mesh.neural.status === 'ready') viewOptions.push({ value: 'neural', label: 'Red neuronal (como se exporta)' });
       sdfRows.push(
         buildInfoRow('Estado', `Listo en ${(s.ms / 1000).toFixed(2)} s`),
         buildSelectRow('Ver en el editor', mesh.view, viewOptions, v => MeshStore.setView(mesh.id, v)),
+        buildSelectRow('Sombreado', mesh.shading, [
+          ...(mesh.normals ? [{ value: 'file', label: 'Del archivo (normales del modelador)' }] : []),
+          { value: 'auto', label: 'Suave salvo aristas vivas (> 30°)' },
+          { value: 'smooth', label: 'Suave (Shade Smooth)' },
+          { value: 'flat', label: 'Plano (caras)' }
+        ], v => MeshStore.setShading(mesh.id, v)),
+        ...(mesh.colors ? [buildSelectRow('Color', mesh.colorMode, [
+          { value: 'file', label: 'Del archivo (materiales / vértices)' },
+          { value: 'node', label: 'Del nodo (Color Principal)' }
+        ], v => MeshStore.setColorMode(mesh.id, v))] : []),
+        ...(mesh.texture ? [buildInfoRow('Textura', `${mesh.texture.width} × ${mesh.texture.height}${mesh.texture.layers > 1 ? ` · ${mesh.texture.layers} capas` : ''} · solo en el editor (el GLSL completo la toma en los vértices)`)] : []),
         buildInfoRow('Grilla', `${s.dims.join(' × ')} vóxeles`),
         buildInfoRow('Vóxel', fmtLen(s.voxel))
       );
       if (ex) {
         sdfRows.push(
           buildInfoRow('Exacta', `${formatCount(ex.triCount)} triángulos · BVH de ${formatCount(ex.nodeCount)} nodos`),
-          buildInfoRow('Memoria GPU', formatBytes(s.dims[0] * s.dims[1] * s.dims[2] * 4 + ex.width * ex.height * 16))
+          buildInfoRow('Memoria GPU', formatBytes(s.dims[0] * s.dims[1] * s.dims[2] * 4 + (exactGpu ? ex.width * ex.height * 16 : 0)))
         );
+        if (!exactGpu) {
+          const warn = document.createElement('div');
+          warn.className = 'mesh-warning';
+          warn.textContent = `⚠ Los datos exactos (textura de ${ex.width} × ${ex.height}) superan lo que acepta esta GPU (${Renderer.getMaxTextureSize()} de lado, o no hubo memoria): el editor muestra la grilla 3D. Subí su resolución para más detalle.`;
+          sdfRows.push(warn);
+        }
+        // Agujeros: con closeHoles el horneado los rellena (ex.holes); la opción solo aparece si hubo
+        const H = ex.holes;
+        if ((H && (H.filled || H.left)) || !mesh.closeHoles || ex.openEdges) {
+          sdfRows.push(buildCheckboxRow('Cerrar agujeros (rellena los bordes abiertos; el archivo no cambia)', mesh.closeHoles,
+            v => MeshStore.setCloseHoles(mesh.id, v)));
+          if (H && H.filled) sdfRows.push(buildInfoRow('Agujeros cerrados', `${formatCount(H.filled)} con ${formatCount(H.triangles)} triángulos`));
+        }
         if (ex.openEdges || ex.nonManifoldEdges) {
           const warn = document.createElement('div');
           warn.className = 'mesh-warning';
-          warn.textContent = `⚠ La malla no es cerrada (${formatCount(ex.openEdges)} aristas abiertas, ${formatCount(ex.nonManifoldEdges)} no-manifold): el signo puede fallar cerca de los agujeros.`;
+          warn.textContent = ex.openEdges
+            ? `⚠ La malla no es cerrada (${formatCount(ex.openEdges)} aristas abiertas, ${formatCount(ex.nonManifoldEdges)} no-manifold): el signo puede fallar cerca de los agujeros.${mesh.closeHoles ? '' : ' Activá "Cerrar agujeros".'}`
+            : `⚠ ${formatCount(ex.nonManifoldEdges)} aristas no-manifold (compartidas por más de 2 caras): el signo puede fallar justo ahí.`;
           sdfRows.push(warn);
         }
       } else {
@@ -1734,6 +1897,7 @@ window.SDFApp = (function () {
       sdfRows.push(
         buildInfoRow('Simetría', `${desc} · ${formatCount(S.keptTriangles)} de ${formatCount(S.totalTriangles)} triángulos`),
         buildInfoRow('Error de la simetría', exact ? 'ninguno (malla simétrica)' : `máx. ${(100 * S.maxErr / S.size).toFixed(2)} % · medio ${(100 * S.meanErr / S.size).toFixed(3)} % del tamaño`),
+        ...(mesh.colorMode === 'file' && S.colorErr !== null ? [buildInfoRow('Colores con simetría', S.colorErr <= SYMMETRY_COLOR_MAX ? 'iguales (simétricos)' : `distintos: hasta ${Math.round(S.colorErr * 255)}/255 por canal`)] : []),
         buildCheckboxRow('Usar simetría en "⬇ GLSL completo" (menos código)', on, v => MeshStore.setSymmetryExport(mesh.id, v ? 'on' : 'off'))
       );
       const sh = document.createElement('div');
@@ -1823,7 +1987,7 @@ window.SDFApp = (function () {
     btnFrame.className = 'btn btn-primary';
     btnFrame.textContent = '🎯 Encuadrar';
     btnFrame.title = 'Mover la cámara para ver todo el bounding box';
-    btnFrame.addEventListener('click', () => frameBBox(mesh.bbox));
+    btnFrame.addEventListener('click', () => frameMesh(mesh));
     const btnRemove = document.createElement('button');
     btnRemove.className = 'btn';
     btnRemove.textContent = 'Quitar malla';

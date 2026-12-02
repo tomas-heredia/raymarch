@@ -54,22 +54,59 @@ window.SDFMeshStore = (function () {
     };
   }
 
+  // Colores por esquina (sRGB 0..1): si son todos iguales no hace falta llevarlos al shader, alcanza
+  // con el color del nodo. Devuelve { colors (o null si es uniforme), uniform: '#rrggbb' o null }.
+  function splitColors(colors) {
+    if (!colors || !colors.length) return { colors: null, uniform: null };
+    const hex = (r, g, b) => '#' + [r, g, b].map(c => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('');
+    for (let i = 3; i < colors.length; i++) {
+      if (Math.abs(colors[i] - colors[i % 3]) > 1 / 512) return { colors, uniform: null };
+    }
+    return { colors: null, uniform: hex(colors[0], colors[1], colors[2]) };
+  }
+
+  function meanOf(colors) {
+    const m = [0, 0, 0];
+    for (let i = 0; i < colors.length; i++) m[i % 3] += colors[i];
+    return m.map(v => v / (colors.length / 3));
+  }
+
   function notify() {
     listeners.forEach(fn => fn());
   }
 
   /**
    * data = { name, format: 'glb'|'obj'|'stl', fileSize, positions: Float32Array (triángulos
-   *          sin indexar, en coordenadas de mundo del archivo), meshCount, warnings[] }
+   *          sin indexar, en coordenadas de mundo del archivo), normals, colors (por esquina o null),
+   *          meshCount, warnings[] }
    */
   function add(data) {
     const upAxis = DEFAULT_UP_AXIS[data.format] || 'y';
+    // Con textura los colores van siempre (el shader los multiplica por ella)
+    const { colors, uniform } = data.texture ? { colors: data.colors, uniform: null } : splitColors(data.colors);
     const mesh = {
       id: 'mesh_' + Math.random().toString(36).substring(2, 8),
       name: data.name,
       format: data.format,
       fileSize: data.fileSize || 0,
       positions: data.positions,
+      // Normales de vértice del archivo, una por esquina (mismo orden que positions), o null
+      normals: data.normals || null,
+      // Colores del archivo por esquina (sRGB 0..1, mismo orden que positions) si varían, o null;
+      // uniformColor: '#rrggbb' si toda la malla tiene un solo color (se usa como color del nodo)
+      colors,
+      uniformColor: uniform,
+      // 'file' = colores del archivo (vista exacta y "GLSL completo" por clusters) | 'node' = color del nodo
+      colorMode: colors ? 'file' : 'node',
+      // Textura de color (solo el editor; ver mesh-import.js): uvs (2 por esquina), triLayers (capa por
+      // triángulo, -1 = sin textura), texture { width, height, layers, pixels } y exportColors (colores
+      // con la textura muestreada en las esquinas, para el "GLSL completo"); null sin textura
+      uvs: data.texture ? data.uvs : null,
+      triLayers: data.texture ? data.triLayers : null,
+      texture: data.texture || null,
+      exportColors: data.texture ? data.exportColors : null,
+      // Color medio (sRGB 0..1): el que toma el shader lejos de la superficie
+      meanColor: colors ? meanOf(colors) : null,
       triangleCount: data.positions.length / 9,
       meshCount: data.meshCount,
       warnings: data.warnings || [],
@@ -89,7 +126,13 @@ window.SDFMeshStore = (function () {
       // Qué dibuja el editor: 'exact' (triángulos exactos, BVH en textura) | 'grid' (solo la grilla 3D) | 'neural' (la red, como se exporta)
       view: 'exact',
       // "GLSL completo" plegado por simetría (sdf.symmetric): 'auto' = solo si es exacta, 'on', 'off'
-      symmetryExport: 'auto'
+      symmetryExport: 'auto',
+      // Rellenar los agujeros al hornear (bordes abiertos: escaneos, caras faltantes). El archivo no cambia.
+      closeHoles: true,
+      // Sombreado (vista exacta y "GLSL completo" por clusters; no cambia la distancia):
+      // 'auto' = normales de vértice interpoladas salvo en aristas vivas (> 30°, como "Smooth by Angle"),
+      // 'smooth' = siempre interpoladas ("Shade Smooth"), 'flat' = normal de la geometría (caras planas)
+      shading: data.normals ? 'file' : 'auto'
     };
     meshes.push(mesh);
     notify();
@@ -156,6 +199,31 @@ window.SDFMeshStore = (function () {
     notify();
   }
 
+  function setShading(id, value) {
+    const mesh = get(id);
+    if (!mesh) return;
+    mesh.shading = value === 'smooth' || value === 'flat' || (value === 'file' && mesh.normals) ? value : 'auto';
+    notify();
+  }
+
+  function setColorMode(id, value) {
+    const mesh = get(id);
+    if (!mesh) return;
+    mesh.colorMode = value === 'file' && mesh.colors ? 'file' : 'node';
+    notify();
+  }
+
+  // Cambia la malla que se hornea: SDF y red de nuevo
+  function setCloseHoles(id, value) {
+    const mesh = get(id);
+    if (!mesh || mesh.closeHoles === !!value) return;
+    mesh.closeHoles = !!value;
+    mesh.sdf = { status: 'idle', progress: 0 };
+    mesh.neural = { status: 'idle', progress: 0 };
+    if (mesh.view === 'neural') mesh.view = 'exact';
+    notify();
+  }
+
   function setSymmetryExport(id, value) {
     const mesh = get(id);
     if (!mesh) return;
@@ -174,6 +242,21 @@ window.SDFMeshStore = (function () {
       out[i] = p[0];
       out[i + 1] = p[1];
       out[i + 2] = p[2];
+    }
+    return out;
+  }
+
+  // Normales del archivo en coordenadas del editor (misma rotación de eje que las posiciones), o null.
+  function getEditorNormals(id) {
+    const mesh = get(id);
+    if (!mesh || !mesh.normals) return null;
+    const src = mesh.normals;
+    const out = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      const n = toEditorSpace(src[i], src[i + 1], src[i + 2], mesh.upAxis);
+      out[i] = n[0];
+      out[i + 1] = n[1];
+      out[i + 2] = n[2];
     }
     return out;
   }
@@ -206,8 +289,12 @@ window.SDFMeshStore = (function () {
     setNeural,
     setNeuralQuality,
     setView,
+    setShading,
     setSymmetryExport,
+    setCloseHoles,
+    setColorMode,
     getEditorPositions,
+    getEditorNormals,
     getLocalPositions,
     SDF_RESOLUTIONS,
     NEURAL_QUALITIES,

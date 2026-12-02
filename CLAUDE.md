@@ -69,7 +69,7 @@ Not in that list: `js/mesh-import.js`, an ES module that `app.js` loads lazily w
 ### Mesh SDF (grid → 3D texture → `sdMesh`)
 
 - **When it bakes:** `MeshStore.onChange` in `app.js` starts `startSdfBake()` for every mesh whose `sdf.status` is `'idle'`. That happens on import, and when the up axis or the resolution changes (both reset the status to `idle`). Resolution means voxels on the longest axis (32/64/96/128, default 64).
-- **Exact data (`js/mesh-exact-data.js`, ES module, no dependencies):** `buildExactData(positions)` welds vertices, computes angle-weighted vertex and edge pseudo-normals (Bærentzen & Aanæs), builds a median-split BVH (leaves ≤ 4 triangles) and packs everything into one `RGBA32F` texture 1024 texels wide (layout in the file header). `createSignedDistance(E)` is the JS twin of the GLSL traversal; its optional `maxDist` bound prunes the BVH without changing the result.
+- **Exact data (`js/mesh-exact-data.js`, ES module, no dependencies):** `buildExactData(positions)` welds vertices, computes angle-weighted vertex and edge pseudo-normals (Bærentzen & Aanæs), builds a median-split BVH (leaves ≤ 4 triangles) and packs everything into one `RGBA32F` texture 1024 texels wide, or wider for huge meshes (layout in the file header). The layout is **indexed** (2026-12-02): nodes (2 texels), then each welded vertex once at `vertBase` (position, pseudo-normal), then each triangle at `triBase` with `triStride` texels: vertex indices as floats, the 3 edge pseudo-normals, and optional blocks at `shadeBase` (file normals), `colorBase` (colors) and `uvBase` (UVs); an absent block has base 0. JS readers use `exactVertTexel(E, j, c)`. `createSignedDistance(E)` is the JS twin of the GLSL traversal; its optional `maxDist` bound prunes the BVH without changing the result.
 - **Worker (`sdf-bake-worker.js`):**
   - **No three.js any more:** it imports `./mesh-exact-data.js` only, so baking works offline (import/parsing still needs jsDelivr).
   - **Grid:** cubic voxels, with a 10 % margin around the bbox in editor space. Each voxel is the **exact** signed distance with pseudo-normal sign (identical to the shader). Neighbouring voxels pass `|prev| + voxel` as `maxDist` (1-Lipschitz bound). chef_hat: 0.3 s at 64, 2.2 s at 128, 19 s at 256.
@@ -103,8 +103,12 @@ Not in that list: `js/mesh-import.js`, an ES module that `app.js` loads lazily w
     - Sign by pseudo-normal: vertex normal stored, face normal computed. Edge normals are not stored: at an edge both faces tie and sign(n1·v + n2·v) = sign of the larger-magnitude term, so on a tie the larger |s| wins.
     - Nested loops (clusters → triangles) compiled ~30 % slower than the single loop, and a separate "nearest cluster" pre-pass cost an extra inlining for little gain.
   - **Symmetry (`buildSymmetricClusterMesh` + `foldSymmetry` in `mesh-exact-data.js`, `mesh.sdf.symmetric`):** the bake worker looks for n-fold rotation (n ≤ 64) around the X/Y/Z axis through the bbox center, with or without a mirror plane (vertices must map to vertices within 0.5 % of the size). The export keeps only the triangles touching one wedge (between two mirrors, normals from the full mesh) and the shader folds `p` into it (`atan`, `mod`, mirror) after the bbox early-out. With mirrors the nearest point of a point in the wedge lies in the wedge (reflection group), so a truly symmetric mesh gives the same result (torus: 32 of 256 tris, error 2e-7; L: 16 of 20). Rotation without mirror keeps 3 sectors and needs n ≥ 6. The worker measures the real error against the full mesh (3000 points): `mesh.symmetryExport` 'auto' uses it only when maxErr ≤ 1e-5 × size; otherwise the user ticks "Usar simetría" in inspector section 4. chef_hat is only *almost* symmetric (10 pleats + mirror, one pleat differs): 128 of 1320 tris, code 708 KB → 75 KB, compile 18 s → 1.1 s, max error 1.09 % of the size (mean 0.015 %). The user's target GLSL editor choked on the 708 KB file, so they chose this (2026-11-30).
-  - **Orientation:** `buildExactData` flips every triangle when the signed volume is negative (`flipped`), since pseudo-normal signs assume outward normals. Without it an inward-wound file (e.g. the bench's UV sphere) rendered as a solid box.
+  - **Orientation:** pseudo-normal signs assume outward normals, so it is fixed in two places:
+    - **`buildExactData`, per piece** (connected component, union-find on welded vertices): a closed piece with negative signed volume is flipped; an open piece follows the total volume (the old global rule, identical for one-piece meshes). It returns `flipped`, `parts` and `flippedParts`. Without it, an inward-wound file (e.g. the bench's UV sphere) rendered as a solid box.
+    - **`mergeTriangles` in `mesh-import.js`:** when a node's world matrix has a negative determinant (a mirror), it swaps the 2nd and 3rd vertex, as glTF requires. three.js only compensates when drawing. Before this, an L plus its mirrored copy (`samples/l-shape-espejo.glb`) had total volume ~0 and 52 % of points got the wrong sign.
+    - **Still wrong:** separate closed pieces that interpenetrate. 7.9 % of the interior reads as outside. The silhouette is right, but CSG, smooth and the network's samples are not. The fix would be a winding-number sign (phase 4 of the research report).
   - **Open or non-manifold mesh, or not baked yet → winding number over all triangles (`generateMeshTrianglesFunction`):** exact distance (iq `udTriangle`, squared) plus a sign from the winding number (`|w| > 2π` means inside). Every step walks all triangles.
+  - **Dead code:** in `meshMode: 'export'` only, `pruneUnusedGLSL` drops the template's function blocks nobody calls (`sphere`, `sdBox`, `opSmooth*`, `rotate2d` when unused) and unread uniforms (`backbuffer`). It is lossless and saves ~0.8 KB. The editor output keeps them, for "Editar Manual". `node tools/glsl-dead-code.js file.frag` reports unused functions, globals and locals, trivial copies, repeated literals and comment bytes in any generated shader. Checked 2026-12-02: after pruning, the network and cluster exports have no dead code left. Hoisting repeated literals into constants would save < 1 %.
   - **Downloads and copies:** it downloads `sdf-shader-completo.frag` and also copies it to the clipboard. The toast does not wait for the clipboard.
   - **Limits:** a warning above 300 triangles; exact up to 2048 triangles (closed) or 1000 (open); above that, the network if trained, otherwise refused.
   - **Inlining the grid as a `const` array is not viable.** On Windows (ANGLE → D3D11), a 10k-value array took seconds to compile and hung the GPU, after which Chrome blocks WebGL until it restarts.
@@ -119,6 +123,7 @@ Not in that list: `js/mesh-import.js`, an ES module that `app.js` loads lazily w
   - **Worker (`neural-sdf-worker.js`):** a SIREN (`sin(ω(Wx+b))` hidden layers, linear output), hand-written backprop + Adam, deterministic seed. 200k samples (half uniform in ±1.25 of the normalized bbox, half on the surface + gaussian jitter), exact distance and pseudo-normal sign from `mesh-exact-data.js` (the same as the exact view; until 2026-11-30 it was MeshBVH with a 3-ray vote). L1 loss only inside ±band (0.1 normalized); outside only the sign matters. Input is `p_local / scale` (scale = half the longest bbox side).
   - **ω = 15, not the paper's 30:** 30 left a visible ripple and stray specks; 15 gave ~4× less error on the blob sample (mean 0.001 normalized, 0 % sign errors).
   - **Qualities** (`NEURAL_QUALITIES` in `mesh-store.js`): Rápida 16×2, Normal 24×2 (default), Alta 32×2, Máxima 32×2 with 16k steps and `edgeFraction: 0.2` (20 % of the surface samples go to sharp edges, > 30° between faces, where the net rounds). About 10 / 20 / 30 / 55 s of training; the UI keeps running. Máxima vs Normal: L mean error 0.0033 → 0.0019, max 0.039 → 0.020; blob 0.0011 → 0.0007, max 0.011 → 0.004. Two 32×2 nets compile in ~0.65 s in WebGL1. Ultra 48×3, 30k steps, edges: blob mean 0.00069 → 0.00065, max 0.0043 → 0.0034 vs Máxima, ~6 min of training, 48×3 compiles in ~1.9 s (32×3 ~0.7 s, 48×2 ~0.9 s). Measured in Node (2026-11-30) with the worker module and a `self` shim.
+  - **No dead neurons (measured 2026-12-02, L and blob at Normal, blob at Máxima):** no weight is exactly 0, and zeroing even the least useful neuron adds 0.2 % of the size as max error on the surface, 2–4× the net's own mean error. The only exception was one neuron in the Máxima net, and dropping a single neuron saves nothing because neurons go in `mat4` blocks of 4. Pruning is lossy, so it is not done.
   - **Tried and discarded:** a narrower band (0.05) gives only ~15 % less mean error, but caps each raymarching step inside the bbox at half and risks running out of steps in empty parts of the box. Metrics are always measured in the fixed |d| < 0.05 strip so qualities stay comparable.
   - **Lipschitz:** the shader returns `clamp(y, -band, band) * scale / lipschitz`. The slope is measured only where the *true* distance is inside the band (×1.2 margin): farther away the clamped step is already shorter than the true distance. Measuring wherever the *output* was in the band picked up spurious far-field points and gave 3–4× slower marching.
   - **GLSL (`generateMeshNeuralFunction`):** GLSL ES 1.00, weights as literals in `mat4 * vec4` blocks of 4 neurons (OMEGA already folded into W and b), bbox early-out. 24×2 compiles in ~0.25 s in WebGL1 (ANGLE/D3D11), 32×2 ~0.5 s; deeper nets (32×3) cost much more.
@@ -130,11 +135,113 @@ Not in that list: `js/mesh-import.js`, an ES module that `app.js` loads lazily w
   - `samples/l-shape.obj` at 64: 47×64×30 voxels in about 0.25 s, matching the exact analytic SDF to about 1e-7.
   - Soldier.glb (11k tris): about 0.8 s at 64³ and about 6 s at 128³, and the UI keeps running at full frame rate.
 
+- **Fidelity vs. Blender (phase 1, 2026-12-02):**
+  - **Step factor:** `isExactMeshScene` makes `de()` return `d` (step 1.0) instead of `d * stepFactor`. It applies when every enabled node is a mesh with exact distance (`exact` view or export triangles) and nothing breaks the distance bound: no twist, bend, displace, size modulation, index wave, repetition or symmetry, on the node or global. CSG and smooth are fine (they never lengthen the distance). The GLSL says so in a comment. On chef_hat with 0.6 there were 5 silhouette holes, with 1.0 none, and 40 % fewer steps.
+  - **Small objects:** `det` is an absolute world distance. With an object under det×500 (0.5 at the default 0.001), `smallMeshDetWarning` shows a toast when the node is added and a warning in its inspector. Measured with chef_hat at size 0.1: depth error 3.3 %, normals 45° at p95.
+  - **`globals.srgbOutput`** ("Salida sRGB (como Blender)", off by default so the shader is unchanged): `shade()` turns `objcol` to linear, lights it and returns sRGB. The background is not touched.
+  - **"Cómo exportar desde Blender" guide:** a collapsible list in "Mallas importadas" (`BLENDER_EXPORT_TIPS` in `app.js`).
+- **Smooth shading (phase 2, 2026-12-02), `mesh.shading`:** `'auto'` (default) | `'smooth'` | `'flat'`, chosen in inspector section 4 ("Sombreado"). The distance never changes, only the normal. It works in the exact view and in the cluster export; grid, network and winding-number meshes stay flat.
+  - **Frozen plane:** `NORMAL_LOOP_SMOOTH` runs `de()` 5 times in one loop, so `de()` still appears once in the code (D3D inlines per call site).
+    - **Iteration 0** (`meshNrmMode = 1`, at p): each smooth mesh records `meshP0_<id>` (its local point, already folded by symmetry), `meshD0_<id>` (its exact distance) and `meshN_<id>`.
+    - **Iterations 1..4** (`meshNrmMode = 2`, the tetrahedron): the mesh returns `d0 + dot(q − p0, N)` without searching. Node transforms, folds, CSG and smooth apply to that plane as usual, so the finite differences give N in world space.
+    - The search runs once per normal instead of 4 times.
+  - **`meshSmoothN`:** barycentric interpolation of the vertex pseudo-normals already in the data (texels 3..5; `vertexNormals` in the export), so no extra data. In `'auto'`, a corner whose vertex normal is more than 30° from the face normal uses the face normal (`SMOOTH_COS`).
+  - **`meshNrmBlend`:** between 4·det and 16·det from the mesh surface it fades to the exact gradient `sign·normalize(p − cp)`. Without it, the inside of a subtraction that cuts the mesh got speckled.
+  - **In the exact view,** `sdMesh_<id>` wraps `sdMeshBase_<id>`. In the cluster export the checks sit after the bbox early-out and the symmetry fold, and the loop keeps the best triangle (`ba…bcp`) instead of fetching it again, since a second fetch would be a second inlined call site.
+  - **Off (flat) when:** the same mesh is in more than one enabled node (the recorded state is per mesh), or `shading === 'flat'`. With no smooth mesh, the output is byte-identical to before.
+  - **Cost (Chrome/D3D11, same session, ANGLE cache bypassed with a random comment):**
+    - chef_hat symmetric export: 1.5–1.7 s flat vs 1.8–1.9 s auto.
+    - Full chef_hat (1320 tris): 25.5 s flat vs 30.6 s auto, so about +20 % compile and +2 KB.
+    - The flat time was 14 s in November with the editor idle; it was rendering during this measurement.
+    - FPS: capped by vsync (~140) in both, not measurable this way.
+  - **Measured against chef_hat.obj's own `vn`** (20k surface points): flat 7.1° mean (p95 34°), auto 6.8° (p95 30°), smooth 15.6°. chef_hat has **custom split normals**: 330 split edges with dihedral angles from 1.1°, and smooth edges up to 138°. No angle rule reproduces them; the best per-corner Smooth-by-Angle fan (θ = 30°) is still 5.4° off. Matching Blender exactly needs the file's normals (phase 3, per-corner normals). On meshes without custom normals (blob, STL) auto removes the facets completely.
+- **File normals (phase 3 R2/E2, 2026-12-02), `shading: 'file'` ("Del archivo"):** the default when the file brings vertex normals. The option only appears for those meshes. The distance and sign never change; these normals are only for shading.
+  - **Import (`mesh-import.js`):** `mergeTriangles` returns `{ positions, normals }`, one unit normal per corner, or `normals: null`.
+    - GLB counts if any primitive has `NORMAL`. A primitive without it gets (0,0,0) and the face normal later.
+    - OBJ counts only if the text has `vn` lines; otherwise OBJLoader invents flat ones. STL never counts.
+    - Normals use `Matrix3.getNormalMatrix` (inverse transpose) and the same mirrored corner swap as the positions.
+    - The store keeps `mesh.normals`; `getEditorNormals` applies the up-axis rotation.
+  - **`buildExactData(pos, leaf, { cornerNormals })`:**
+    - With normals, each triangle gets 3 more texels at `shadeBase` holding the corner normals.
+    - The normals follow the triangle through the per-piece flip (corner swap), and a piece whose normals point inward on average is negated.
+    - Everything that walks triangles uses `E.triStride`, including the GLSL (`${stride} *`) and the test replica.
+  - **Cluster export:**
+    - `buildClusteredMesh(…, { cornerNormals })` makes a vertex a position plus a normal, so hard edges split vertices; it adds `shadeNormals`.
+    - `buildClusterVariants` builds the variants with file data, keyed `'n'` (normals), `'c'` (colors) and `'nc'` (both). The worker returns them as `sdf.clusterVariants`, and `buildSymmetricClusterMesh` returns `variants` for the wedge. `exportFullGLSL` picks the key from `shading === 'file'` and `colorMode === 'file'`.
+    - `meshVert_` gets a third `out vec3 vs`, written with `fmtShade` (4 significant digits). The pseudo-normal `n` still gives the sign.
+  - **Shading:** `SMOOTH_COS.file = -2` (always interpolate). In the exact view `meshSmoothN` reads the `shadeBase` texels; in the export it reads `vs`.
+  - **Measured on chef_hat** (20k surface points vs its `vn`): file 0.00° mean and max, against 6.8° for auto. Vertices go from 662 to 1017 (129 in the symmetric wedge).
+  - **Cost (Chrome/D3D11):**
+    - Symmetric export: 72 KB / 1.7–1.9 s (auto) vs 87 KB / 2.3 s (file).
+    - Full export: 724 KB / ~30 s (auto) vs 900 KB / 40 s (file), measured before the compact tables below.
+- **Huge meshes (2026-12-02), `samples/Skeleton_Hand.obj`:** an Artec scan, 155 MB, 2 123 160 tris, in mm, 2216 open edges (the open back of its stand).
+  - **Bug it hit:** the exact data needed 1024 × 20 811 texels, above the GPU's `MAX_TEXTURE_SIZE` (16 384). `texImage2D` failed silently, the shader read zeros (every triangle at the origin) and the mesh rendered as a big sphere.
+  - **Width:** `buildExactData(…, { maxTextureSize })` starts at `min(1024, max)` and doubles the width until the height fits. It returns `width`, `widthLog2`, `texels` and `fits`. The texel order is linear and unchanged; the GLSL reads `ivec2(k & (w − 1), k >> log2 w)` with `info.exact.widthLog2`. The hand: 2048 × 10 406, 325 MB with the old layout; 1024 × 12 519, 196 MB indexed. `testWideTexture` checks that the data match the 1024 build and that `fits` is false when nothing fits.
+  - **Guard:** `Renderer.uploadMeshSdf` returns false when the texture is too big, `exact.data` is null (worker drops it when `!fits`) or `gl.getError()` reports a failure (e.g. out of memory). `app.js` stores `sdf.exactGpu`, shows a toast and an inspector warning, and `getMeshShaderInfos` sends `exact: null`, so the generator draws the grid.
+  - **Worker:** skips `buildClusteredMesh`/variants above 2048 tris and the symmetry search above 2048 × 64 (they only serve the GLSL export, which cannot take them exact). `bake()` in `sdf-baker.js` takes `maxTextureSize` (from `Renderer.getMaxTextureSize()`).
+  - **Measured in Chrome:** bake 25–30 s; renders correctly in the exact view.
+  - **Indexed layout (step 3, done):** 9 → 4 texels per triangle plus 2 per vertex. The hand: 21.3 M → 12.8 M texels (−40 %), 325 → 196 MB. All tests give the same distance and sign (error 0), and the "GLSL completo" exports of chef_hat (full and symmetric) are byte-identical. The leaf loop reads 1 index texel plus 3 dependent vertex fetches instead of 3. Measured A/B in Chrome on the hand, same view and same procedure: 24 FPS indexed vs 21 FPS old. Earlier readings of 5–11 FPS were noise from the counter right after recompiling.
+- **Closing holes (2026-12-02), `mesh.closeHoles` (default true, checkbox "Cerrar agujeros" in inspector section 4, shown only when there were holes):** `fillHoles` in `mesh-exact-data.js`, run by `buildExactData(…, { closeHoles })` right after welding, before orientation. The file is never changed.
+  - **Why:** Skeleton_Hand's stand has no back face (a flat 113 × 75 mm hole plus 9 islands). Near the hole the pseudo-normal sign broke, and the base rendered as a hollow box full of smears: the user saw "un gran mesh sin forma".
+  - **Algorithm:** boundary edges are a→b without b→a and used once. They form loops; a loop through a vertex with two boundary edges is left open (`holes.left`). Each loop is filled reversed, in its Newell plane. Smaller loops that are nearly coplanar, inside it and opposite in orientation are islands: they are bridged in (Eberly: from the island's rightmost vertex to a visible polygon vertex; a ray that lands exactly on a vertex uses it directly), then ear-clipped. If clipping stalls, a fan from a new center vertex is used. Fill triangles get the face normal, the boundary vertex color, and texture layer −1.
+  - **Plumbing:** the same option reaches `buildClusteredMesh`, `buildClusterVariants` and `buildSymmetricClusterMesh` (bake worker), and `buildSampler` in the neural worker (`SDFBaker.train` options), so the exact view, the grid, the "GLSL completo" clusters and the network all see the same closed mesh. `SDFBaker.bake(…, resolution, { maxTextureSize, closeHoles }, callbacks)`. `MeshStore.setCloseHoles` resets the SDF and the network.
+  - **Test:** `samples/caja-abierta.obj` (box with a hole with an island on top and a simple hole at the bottom). `testHoles`: closed, error 1e-16 against the analytic box, 0 sign errors (206 without closing), clusters exact too.
+  - **Skeleton_Hand:** 10 loops, 2232 triangles, about 3 s more of baking. 5 non-manifold edges remain: "dangling" scan triangles at the rim (two of their edges are boundary) get duplicated reversed by the fill. Forbidding those diagonals stalled the ear clipping and the fan made it worse (18), so they stay. The inspector says "N aristas no-manifold" instead of "no es cerrada" when there are no open edges.
+  - **Look:** the lid shows faint lines along the fill triangles, because the scanned rim is not perfectly flat (0.7 mm) and long triangles tilt slightly. Interior points (constrained Delaunay) would fix it; not done.
+- **Huge meshes enter at size 2 (2026-12-02):** `addMeshNodeToScene` normalizes meshes longer than `MESH_AUTO_NORMALIZE` (20) like "Normalizar a 2" (size 2, position scaled), frames them and shows a toast; "Original" goes back. `frameMesh` (🎯 in the list and "Encuadrar" in the inspector) frames the node as placed (position, size, sx/sy/sz; bounding-sphere radius so rotation does not matter). `frameBBox` raises `globals.maxdist` to cover the framed object (`dist + 2·radius`, rounded up to 10).
+- **Compact lookup tables (2026-12-02), `lookupTree` in `shader-generator.js`:** every data table of the export uses it.
+  - **Format:** no indentation, `if (i <= mid) {` and `} else {` on one line, plus a `// Tabla de datos…` comment (`LOOKUP_NOTE`) so readers know why the `if`s are there. Covered tables: cluster `meshVert_`, `meshTriIdx_`, `meshClus_`, `meshStart_`, and winding-number `meshTriData_`.
+  - **Why it mattered:** indentation was 73 % of the bytes (depth ~11, 4 spaces per level).
+  - **Same code:** the output is identical apart from whitespace, checked by stripping whitespace and diffing against the previous generator.
+  - **chef_hat sizes now:** full file-normals export 900 → 244 KB (17 955 → 10 373 lines). Symmetric 87 → 36 KB (file) and 72 → 28 KB (auto). The full exact export now fits the user's editor (~700 KB limit).
+  - **Compile (Chrome/D3D11, one run each):** full 30 s (was 40 s), symmetric 2.0–2.1 s (was 2.3 s). Possibly less parsing; not confirmed with repeated runs.
+  - **Why if-trees at all:** GLSL ES 1.00 has no array initializers. Big `const` arrays (ES 3.00) hang D3D11. Textures and uniforms are not available in a self-contained export. A binary tree gives ~log2(N) compares per lookup and keeps the distance code at one call site, which is what keeps D3D inlining in check.
+  - **Known limit (not new):** two meshes that pass through each other in a smooth union show facets near the other mesh. Its far-field distance is the trilinear grid, and the blend mixes that gradient in. Separated, both are smooth.
+- **File colors (phase 3 R6, 2026-12-02), `mesh.colorMode`:** `'file'` (default when the colors vary) | `'node'`. Chosen in the "Color" select of the mesh inspector.
+  - **Import:** each corner's color is the material color times the vertex color, converted from linear to sRGB. three.js leaves glTF `baseColorFactor`/`COLOR_0` and OBJ `v x y z r g b` in linear.
+    - Multi-material meshes are resolved through `geometry.groups`. The vertex color counts only if the material has `vertexColors`.
+    - All white means no colors (`colors: null`). STL has none.
+  - **Store:**
+    - One single color becomes `mesh.uniformColor`; `addMeshNodeToScene` uses it as `color1`, so it costs nothing in the shader.
+    - Varying colors are kept in `mesh.colors` (per corner), plus `meanColor`, the far-field fallback.
+  - **Exact view:** the colors go in 3 texels per triangle at `colorBase` (corner c = `.rgb` of texel `colorBase + c`). Before the indexed layout they used the free `.w` of texels 0..8. `buildExactData(…, { cornerColors })` sets `hasColors`.
+  - **Cluster export:** `meshVert_` gets `out vec3 vc` with 3 decimals (`fmtColor`), and vertices split by color.
+  - **Shader:**
+    - `vec3 meshCol_<id>` is recorded in iteration 0 of `normal()` (`meshNrmMode == 1`), the same as the smooth normal: barycentric weights from `meshBary` at the closest point. Far from the surface it is `meanColor`.
+    - The mesh node's color is `meshCol_<id>`. Its `colorConfig` is ignored while colors come from the file.
+    - With colored meshes, `shade()` calls `normal()` before reading `objcol`.
+    - The smooth normal loop and helper are used even when shading is flat. Without colored meshes the output only changes by the `meshBary` refactor.
+    - Same restriction as smooth shading: the mesh must be in exactly one enabled node.
+  - **Symmetry:** shape symmetry does not imply color symmetry. `buildSymmetricClusterMesh` measures `symmetry.colorErr` (600 surface points, largest channel difference). With colors from the file, the `'auto'` symmetry export also needs `colorErr ≤ 2/255`, and the inspector shows the result.
+  - **Cost:** torus-colores (256 tris) export: 3.1 s without colors vs 3.9 s with them (+27 %), +4 KB.
+- **Textures (phase 3 R7, 2026-12-02), editor only:** the base color texture (`material.map`, glTF `baseColorTexture`) is drawn in the exact view, multiplied by the R6 colors. A textured mesh always keeps `colors`, even when uniform.
+  - **Import (`mesh-import.js`):**
+    - `mergeTriangles` returns per-corner `uvs` (2 per corner) and per-triangle `triLayers` (-1 = no texture), plus the maps.
+    - UVs come from `map.channel` (`uv`, `uv1`…) with `map.matrix` applied (KHR_texture_transform); `flipY` maps v to 1 − v. Two materials with the same image share a layer.
+    - `rasterizeTextures` draws every map to a canvas at one common size (the largest, capped at `MAX_TEXTURE_SIZE` = 2048) and returns RGBA8 sRGB pixels, one layer after another, row 0 at the top. GLTFLoader sets `flipY = false`, so no flip is needed.
+  - **Exact data:** `buildExactData(…, { cornerUVs, triLayers })` adds 2 texels per triangle at `uvBase` (after the optional normals and colors): `(uA, vA, uB, vB)` and `(uC, vC, layer, density)`. Density is √(UV area / area), UV per world unit. The per-piece flip swaps the corner UVs.
+  - **Renderer:**
+    - `uploadMeshTexture` creates a `TEXTURE_2D_ARRAY` (RGBA8, mipmaps, REPEAT, trilinear) bound to `uniform sampler2DArray uMeshTex_<id>`. It is uploaded on import, not on bake.
+    - `deleteMeshTexture` runs in `removeMesh`.
+    - REPEAT applies to every layer; per-texture CLAMP is not supported.
+  - **Shader:**
+    - In the color block (`meshNrmMode == 1`): `uv` is interpolated with `meshBary`, and the sample is `textureLod(uMeshTex, vec3(uv, layer), lod)` with `lod = log2(meshPix · density · textureSize)`.
+    - The mip level is computed by hand because there are no reliable derivatives inside `normal()`.
+    - `march()` sets `float meshPix = td / (resolution.y · fov)`, the world size of a pixel at the hit point, only when a textured mesh exists.
+    - sRGB × sRGB equals linear × linear with gamma 2.2.
+  - **Export:** the GLSL has no textures. `bakeTextureIntoColors` stores `mesh.exportColors`, which feed the worker's cluster variants and the symmetric wedge.
+    - Per triangle: a least-squares linear fit (one color per corner) over 28 barycentric samples of the texture.
+    - Then each vertex (position + layer + base color) is averaged, so the vertex count does not grow.
+    - Texture detail finer than the triangles is lost in the export only.
+  - **Verified in Chrome with `samples/textura.glb`:** two layers of different sizes scaled to 64×64, correct orientation, REPEAT stripes, and no seam jump.
+
 ### Data flow
 
 `scene = { globals, nodes[] }` is plain JSON. Presets are deep-cloned with `JSON.parse(JSON.stringify(...))`. Every UI mutation calls `recompileSceneShader()`: `generateMasterShader(scene, { meshes: getMeshShaderInfos() })` → textarea → `Renderer.updateFragmentShader()` → status/error UI. `requestAnimationFrame` calls `Renderer.renderFrame(scene, selectedNode, meshBoxes)`. If compilation fails, the previous valid program stays active. While "Editar Manual" is on, the generator is bypassed and the textarea is the source of truth.
 
-Scene values (params, transforms, camera, lights) are written into the GLSL as **literals**, not uniforms. Any slider change recompiles the whole shader.
+Scene values (params, transforms, lights) are written into the GLSL as **literals**, not uniforms. Any slider change recompiles the whole shader.
+
+**Camera (2026-12-02):** the editor compiles a second version, `generateMasterShader(…, { cameraUniforms: true })` (`renderCode` in `app.js`), with `uniform vec3 uCamPos`, `uniform vec2 uCamRot` (yaw, pitch) and `uniform float uCamFov`, set by `renderFrame` every frame. Orbit, pan and wheel call `cameraMoved()`, which does not recompile. After 250 ms without movement it calls `recompileSceneShader()`, which refreshes the panel's code (`currentShaderCode`, camera as literals, the version that is shown, copied and exported, unchanged byte for byte) and hits the renderer's cache (`updateFragmentShader` skips identical source). Before, every mouse event recompiled: ~700 ms each with Skeleton_Hand. While moving, `Renderer.setInteractive` draws at 0.5× (FPS < 45) or 0.35× (FPS < 20), decided when the move starts, and restores the resolution afterwards. In "Editar Manual" the camera does not move the view (it is written in the user's code).
 
 ### Primitives
 
@@ -180,7 +287,7 @@ A mesh primitive (`sdMesh`) will also need a sampler uniform plus a bounding box
 
 ### Uniforms
 
-The shaders use `uniform float time`, `uniform vec2 resolution`, `uniform sampler2D backbuffer` (unit 0) and, for each mesh in use, `uniform highp sampler3D uMeshSdf_<meshId>` (units 1..N). `time` is accumulated in the renderer and pauses with Play/Pause. `backbuffer` is ping-ponged between two FBOs, which means every frame is drawn twice (to the screen and to the FBO), even when the shader doesn't read it. `exporter.js` duplicates this uniform setup, so a new uniform or texture must be added in both `renderer.js` and `exporter.js`.
+The shaders use `uniform float time`, `uniform vec2 resolution`, `uniform sampler2D backbuffer` (unit 0) and, for each mesh in use, `uniform highp sampler3D uMeshSdf_<meshId>` (units 1..N). `time` is accumulated in the renderer and pauses with Play/Pause. `backbuffer` is ping-ponged between two FBOs; the second draw (to the FBO) only happens when the program declares `backbuffer` (since 2026-12-02; before, every frame was drawn twice). `exporter.js` duplicates this uniform setup, so a new uniform or texture must be added in both `renderer.js` and `exporter.js`.
 
 ### Camera and gizmo
 

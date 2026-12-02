@@ -72,14 +72,20 @@ window.SDFBaker = (function () {
     worker.postMessage({ jobId, ...payload }, transfer);
   }
 
-  /** positions: Float32Array en coordenadas del editor (se transfiere: queda inutilizable acá). */
-  function bake(meshId, positions, resolution, callbacks) {
-    run('bake', meshId, { positions, resolution }, [positions.buffer], callbacks);
+  /** positions (y normals / colors: uno por esquina, o null): Float32Array en coordenadas del editor (se transfieren: quedan inutilizables acá). */
+  /** tex: { uvs, triLayers, exportColors } (textura de color) o null; también se transfiere. */
+  /**
+   * opts.maxTextureSize: el de la GPU (Renderer.getMaxTextureSize), para el ancho de la textura exacta;
+   * opts.closeHoles: rellenar los agujeros de la malla (mesh.closeHoles).
+   */
+  function bake(meshId, positions, normals, colors, tex, resolution, { maxTextureSize, closeHoles = false } = {}, callbacks) {
+    const arrays = [positions, normals, colors, tex && tex.uvs, tex && tex.triLayers, tex && tex.exportColors];
+    run('bake', meshId, { positions, normals, colors, tex, resolution, maxTextureSize, closeHoles }, arrays.filter(Boolean).map(a => a.buffer), callbacks);
   }
 
   /** positions: Float32Array en espacio local de la malla (centrada en su bbox); se transfiere. */
-  function train(meshId, positions, { width, hidden, iterations, edgeFraction = 0 }, callbacks) {
-    run('train', meshId, { positions, width, hidden, iterations, edgeFraction }, [positions.buffer], callbacks);
+  function train(meshId, positions, { width, hidden, iterations, edgeFraction = 0, closeHoles = false }, callbacks) {
+    run('train', meshId, { positions, width, hidden, iterations, edgeFraction, closeHoles }, [positions.buffer], callbacks);
   }
 
   return {

@@ -7,20 +7,30 @@
 //     a los que calcula el shader (en la vista exacta la grilla solo acelera de lejos);
 //   - los datos exactos que el renderer sube como textura RGBA32F (uMeshData_<id>).
 //
-// Mensaje de entrada: { jobId, positions: Float32Array (triángulos sin indexar, en
-//   coordenadas del editor), resolution: vóxeles del eje más largo }
+// exact.fits = false: la textura no entra en la GPU (maxTextureSize, del mensaje): exact.data llega null.
+// Mensaje de entrada: { jobId, maxTextureSize, closeHoles (rellenar agujeros: ver fillHoles), positions: Float32Array (triángulos sin indexar, en
+//   coordenadas del editor), normals / colors: Float32Array (normal / color sRGB del archivo por esquina) o null,
+//   resolution: vóxeles del eje más largo }
 // Mensajes de salida:
 //   { type: 'progress', jobId, progress: 0..1 }
 //   { type: 'done', jobId, data: Float32Array, dims: [nx, ny, nz], min: {x,y,z}, voxel, ms,
 //     exact: resultado de buildExactData (BVH + triángulos para la distancia exacta en GPU),
-//     cluster: resultado de buildClusteredMesh en espacio local (para el "GLSL completo"),
-//     symmetric: resultado de buildSymmetricClusterMesh (cuña + simetría con su error) o null }
+//     cluster: resultado de buildClusteredMesh en espacio local (para el "GLSL completo"; null con más
+//       de CLUSTER_MAX_TRIANGLES: no entraría exacta),
+//     clusterVariants: buildClusterVariants (claves 'n', 'c', 'nc': con normales y/o colores del archivo),
+//     symmetric: resultado de buildSymmetricClusterMesh (cuña + variantes + simetría con su error) o null }
 //   { type: 'error', jobId, message }
 // data[x + nx * (y + ny * z)] = distancia con signo (negativa adentro) en el punto
 //   min + (x, y, z) * voxel, en coordenadas del editor.
 // ============================================================================
 
-import { buildExactData, createSignedDistance, buildClusteredMesh, buildSymmetricClusterMesh } from './mesh-exact-data.js';
+import { buildExactData, createSignedDistance, buildClusteredMesh, buildClusterVariants, buildSymmetricClusterMesh } from './mesh-exact-data.js';
+
+// "GLSL completo" exacto: hasta 2048 triángulos por clusters (FULL_GLSL_MAX_CLUSTER_TRIANGLES en app.js).
+// Más grande no se exporta exacta, así que no se arman los clusters (con millones de triángulos son
+// decenas de segundos). La simetría sí puede servir mientras la cuña entre (hasta 64 copias).
+const CLUSTER_MAX_TRIANGLES = 2048;
+const SYMMETRY_MAX_TRIANGLES = CLUSTER_MAX_TRIANGLES * 64;
 
 // Margen alrededor del bounding box, en fracción del eje más largo.
 const MARGIN_FRACTION = 0.1;
@@ -38,7 +48,7 @@ function computeBounds(positions) {
   return { min, max };
 }
 
-function bake({ jobId, positions, resolution }) {
+function bake({ jobId, positions, normals, colors, tex, resolution, maxTextureSize, closeHoles = false }) {
   const t0 = performance.now();
   const res = Math.max(8, Math.min(256, Math.round(resolution) || 64));
 
@@ -54,7 +64,13 @@ function bake({ jobId, positions, resolution }) {
   // Centrar la grilla sobre el bbox en cada eje (los ejes cortos sobran un poco de margen).
   const gmin = size.map((s, k) => min[k] + s / 2 - ((dims[k] - 1) * voxel) / 2);
 
-  const exact = buildExactData(positions);
+  // Con normales del archivo, cada triángulo lleva además sus 3 normales de esquina (sombreado);
+  // con colores, el color de cada esquina va en el .w de sus texels
+  // con textura (tex: { uvs, triLayers, exportColors }), 2 texels más: UV, capa y densidad de UV
+  const exact = buildExactData(positions, undefined, { cornerNormals: normals, cornerColors: colors,
+    cornerUVs: tex ? tex.uvs : null, triLayers: tex ? tex.triLayers : null, maxTextureSize, closeHoles });
+  // El "GLSL completo" no lleva texturas: sus colores ya traen la textura muestreada en las esquinas
+  const exportColors = tex ? tex.exportColors : colors;
   const signedDistance = createSignedDistance(exact);
 
   // Para el "GLSL completo": malla indexada en clusters, en espacio local (origen = centro del bbox)
@@ -62,9 +78,12 @@ function bake({ jobId, positions, resolution }) {
   for (let i = 0; i < positions.length; i += 3) {
     for (let k = 0; k < 3; k++) local[i + k] = positions[i + k] - (min[k] + max[k]) / 2;
   }
-  const cluster = buildClusteredMesh(local);
+  const tris = exact.triCount;
+  const cluster = tris <= CLUSTER_MAX_TRIANGLES ? buildClusteredMesh(local, undefined, { closeHoles }) : null;
+  // Con normales y/o colores del archivo: más vértices (uno por posición, normal y color)
+  const clusterVariants = cluster ? buildClusterVariants(local, undefined, { cornerNormals: normals, cornerColors: exportColors, closeHoles }) : {};
   // Versión plegada por simetría (null si no hay): mucho menos código, con el error medido
-  const symmetric = buildSymmetricClusterMesh(local);
+  const symmetric = tris <= SYMMETRY_MAX_TRIANGLES ? buildSymmetricClusterMesh(local, undefined, { cornerNormals: normals, cornerColors: exportColors, closeHoles }) : null;
 
   const [nx, ny, nz] = dims;
   const data = new Float32Array(nx * ny * nz);
@@ -93,10 +112,13 @@ function bake({ jobId, positions, resolution }) {
     }
   }
 
+  // Datos exactos que no entran como textura: ya hornearon la grilla; no hace falta mandarlos
+  if (!exact.fits) exact.data = null;
   return {
     data,
     exact,
     cluster,
+    clusterVariants,
     symmetric,
     dims,
     min: { x: gmin[0], y: gmin[1], z: gmin[2] },
@@ -110,8 +132,11 @@ self.onmessage = e => {
   try {
     const result = bake(e.data);
     const c = result.cluster;
-    self.postMessage({ type: 'done', jobId, ...result },
-      [result.data.buffer, result.exact.data.buffer, c.vertices.buffer, c.vertexNormals.buffer, c.triangles.buffer, c.clusters.buffer]);
+    const transfer = [result.data.buffer];
+    if (result.exact.data) transfer.push(result.exact.data.buffer);
+    if (c) transfer.push(c.vertices.buffer, c.vertexNormals.buffer, c.triangles.buffer, c.clusters.buffer);
+    self.postMessage({ type: 'done', jobId, ...result }, transfer);
+    // (clusterVariants y symmetric viajan copiados: son chicos)
   } catch (err) {
     self.postMessage({ type: 'error', jobId, message: String(err && err.message || err) });
   }

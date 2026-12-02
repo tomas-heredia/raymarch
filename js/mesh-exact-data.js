@@ -2,28 +2,51 @@
 // IQ-SDF SUPREME ENGINE — Datos para la distancia EXACTA a una malla en GPU
 // (ES module, lo importa sdf-bake-worker.js; sin dependencias).
 //
-// Empaqueta en una sola textura RGBA32F de MESH_DATA_WIDTH texels de ancho:
+// Empaqueta en una sola textura RGBA32F de MESH_DATA_WIDTH texels de ancho (o más: se duplica hasta
+// que el alto entre en maxTextureSize; mallas de millones de triángulos):
 //   - un BVH (nodos de 2 texels), recorrido en el shader con una pila;
-//   - los triángulos reordenados por hoja (9 texels cada uno): vértices + pseudo-normales.
+//   - los vértices (soldados) una sola vez: posición + pseudo-normal (2 texels cada uno);
+//   - los triángulos reordenados por hoja (4 texels o más): índices de vértice + pseudo-normales de arista.
 // El signo sale de la pseudo-normal ponderada por ángulo del elemento más cercano
 // (cara, arista o vértice; Bærentzen y Aanæs 2005): es exacto en mallas cerradas.
 //
-// Layout (k = índice de texel; en GLSL: ivec2(k & 1023, k >> 10)):
+// Layout (k = índice de texel; en GLSL: ivec2(k & (width - 1), k >> widthLog2)):
 //   nodo i:   k = 2i     -> (min.xyz, a)       a = primer triángulo (hoja) | hijo derecho (interno)
 //             k = 2i + 1 -> (max.xyz, n)       n = cantidad de triángulos (hoja) | 0 (interno; hijo izquierdo = i + 1)
-//   tri j:    k = triBase + 9j + 0..2 -> vértices A, B, C
-//                               + 3..5 -> pseudo-normales de los vértices A, B, C
-//                               + 6..8 -> pseudo-normales de las aristas AB, BC, CA
+//   vért. i:  k = vertBase + 2i     -> (posición.xyz, 0)
+//             k = vertBase + 2i + 1 -> (pseudo-normal.xyz, 0)
+//   tri j:    k = triBase + triStride·j + 0    -> (índice de A, de B, de C, 0) (floats: exactos hasta 2^24)
+//                                         + 1..3 -> pseudo-normales de las aristas AB, BC, CA
+//                    + shadeBase..+2 (solo con cornerNormals): normales del archivo en A, B, C (sombreado)
+//                    + colorBase..+2 (solo con cornerColors): color sRGB de la esquina A, B, C (.rgb)
+//                    + uvBase..uvBase+1 (solo con cornerUVs):
+//                      (uA, vA, uB, vB), (uC, vC, capa de textura o -1, densidad de UV = UV por unidad)
+//                    Las bases opcionales valen 0 cuando no están; triStride = 4 + 3 + 3 + 2 como mucho.
+// Antes cada triángulo repetía sus 3 vértices y sus 3 normales de vértice (9 texels): con millones de
+// triángulos (escaneos) el formato indexado ocupa ~40 % menos y la distancia es la misma.
 // Coordenadas del editor (las mismas que la grilla).
 // ============================================================================
 
-export const MESH_DATA_WIDTH = 1024;
+export const MESH_DATA_WIDTH = 1024;          // ancho mínimo (potencia de 2)
+export const MESH_DATA_MAX_TEXTURE_SIZE = 16384; // si quien llama no pasa el de su GPU
 export const MESH_LEAF_SIZE = 4;
 export const MESH_STACK_SIZE = 48;
 const START_GRID = 4; // celdas por eje de la tabla de arranque de buildClusteredMesh
 
-/** positions: Float32Array de triángulos sin indexar (coordenadas del editor). */
-export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = true } = {}) {
+/**
+ * positions: Float32Array de triángulos sin indexar (coordenadas del editor).
+ * cornerNormals: normales del archivo, una por esquina (mismo orden que positions), o null. Solo
+ *   sirven para sombrear: el signo sigue saliendo de las pseudo-normales. Una esquina sin normal
+ *   (0, 0, 0) usa la de la cara; siguen al triángulo si se da vuelta o se reordena.
+ * cornerColors: color sRGB por esquina (mismo orden), o null. Agrega 3 texels por triángulo
+ *   (colorBase) y devuelve hasColors = true.
+ * cornerUVs (2 por esquina) + triLayers (capa por triángulo, -1 = sin textura): textura de color.
+ *   Agrega 2 texels por triángulo y devuelve uvBase (o 0 sin textura).
+ * closeHoles: rellena los agujeros (bordes abiertos) antes de todo (ver fillHoles); devuelve holes =
+ *   { filled, triangles, left }. Los triángulos agregados no tienen textura (capa -1).
+ * Para leer los datos desde JS: exactVertTexel(E, j, c) (vértice de una esquina).
+ */
+export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = true, cornerNormals = null, cornerColors = null, cornerUVs = null, triLayers = null, maxTextureSize = MESH_DATA_MAX_TEXTURE_SIZE, closeHoles = false } = {}) {
   // 1. Soldar vértices idénticos (los loaders repiten las mismas coordenadas en cada cara)
   const vertIndex = new Map();
   const verts = [];
@@ -41,6 +64,9 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
   // 2. Triángulos válidos (los degenerados no aportan superficie y darían normales nulas)
   const tris = [];
   const faceN = [];
+  const cornerN = cornerNormals ? [] : null; // 9 por triángulo válido
+  const cornerC = cornerColors ? [] : null;
+  const cornerT = cornerUVs && triLayers ? [] : null; // 7 por triángulo: 6 UV + capa
   for (let o = 0; o + 8 < positions.length; o += 9) {
     const ia = weld(o), ib = weld(o + 3), ic = weld(o + 6);
     if (ia === ib || ib === ic || ia === ic) continue;
@@ -49,23 +75,82 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     if (!(len > 1e-20)) continue;
     tris.push(ia, ib, ic);
     faceN.push(n[0] / len, n[1] / len, n[2] / len);
+    if (cornerC) for (let c = 0; c < 9; c++) cornerC.push(cornerColors[o + c]);
+    if (cornerT) { for (let c = 0; c < 6; c++) cornerT.push(cornerUVs[o / 9 * 6 + c]); cornerT.push(triLayers[o / 9]); }
+    if (cornerN) {
+      for (let c = 0; c < 3; c++) {
+        const q = o + 3 * c, l = Math.hypot(cornerNormals[q], cornerNormals[q + 1], cornerNormals[q + 2]);
+        if (l > 1e-6) cornerN.push(cornerNormals[q] / l, cornerNormals[q + 1] / l, cornerNormals[q + 2] / l);
+        else cornerN.push(n[0] / len, n[1] / len, n[2] / len);
+      }
+    }
   }
+  if (tris.length === 0) throw new Error('La malla no tiene triángulos válidos.');
+  const holes = closeHoles ? fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) : null;
   const triCount = tris.length / 3;
-  if (triCount === 0) throw new Error('La malla no tiene triángulos válidos.');
 
-  // 2b. Orientación: el signo por pseudo-normal supone normales hacia afuera. Si el volumen con
-  // signo da negativo (archivo con el orden de vértices invertido), dar vuelta todos los triángulos.
+  // 2b. Orientación: el signo por pseudo-normal supone normales hacia afuera. Se decide POR PIEZA
+  // (componente conexa): un archivo puede traer piezas bien orientadas junto a otras invertidas
+  // (p. ej. un espejo con escala negativa), y el volumen total no alcanza para verlo.
+  //  - pieza cerrada (cada arista en 2 triángulos): volumen con signo negativo -> se da vuelta;
+  //  - pieza abierta: su volumen no significa nada; sigue al volumen total (criterio anterior).
+  // Con una sola pieza da lo mismo que antes. orient: false para un pedazo abierto ya orientado (simetría).
+  const parent = new Int32Array(verts.length / 3);
+  for (let i = 0; i < parent.length; i++) parent[i] = i;
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (let t = 0; t < triCount; t++) {
+    const r = find(tris[3 * t]);
+    parent[find(tris[3 * t + 1])] = r;
+    parent[find(tris[3 * t + 2])] = find(r);
+  }
+  const edgeUse = new Map();
+  for (let t = 0; t < triCount; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = tris[3 * t + k], b = tris[3 * t + (k + 1) % 3];
+      const key = a < b ? a + ',' + b : b + ',' + a;
+      edgeUse.set(key, (edgeUse.get(key) || 0) + 1);
+    }
+  }
+  const parts = new Map(); // raíz -> { volume, open }
   let volume = 0;
   for (let t = 0; t < triCount; t++) {
     const a = V(verts, tris[3 * t]), b = V(verts, tris[3 * t + 1]), c = V(verts, tris[3 * t + 2]);
-    volume += dot(a, cross(b, c));
+    const v = dot(a, cross(b, c));
+    volume += v;
+    const root = find(tris[3 * t]);
+    let part = parts.get(root);
+    if (!part) parts.set(root, part = { volume: 0, open: false });
+    part.volume += v;
   }
-  const flipped = orient && volume < 0; // orient: false para un pedazo abierto ya orientado (simetría)
+  for (const [key, n] of edgeUse) {
+    if (n !== 2) parts.get(find(+key.slice(0, key.indexOf(',')))).open = true;
+  }
+  let flippedParts = 0;
+  for (const part of parts.values()) {
+    part.flip = orient && (part.open ? volume < 0 : part.volume < 0);
+    if (part.flip) flippedParts++;
+  }
+  const flipped = flippedParts > 0;
   if (flipped) {
     for (let t = 0; t < triCount; t++) {
+      if (!parts.get(find(tris[3 * t])).flip) continue;
       const tmp = tris[3 * t + 1]; tris[3 * t + 1] = tris[3 * t + 2]; tris[3 * t + 2] = tmp;
       for (let c = 0; c < 3; c++) faceN[3 * t + c] = -faceN[3 * t + c];
+      if (cornerN) for (let c = 0; c < 3; c++) { const x = cornerN[9 * t + 3 + c]; cornerN[9 * t + 3 + c] = cornerN[9 * t + 6 + c]; cornerN[9 * t + 6 + c] = x; }
+      if (cornerC) for (let c = 0; c < 3; c++) { const x = cornerC[9 * t + 3 + c]; cornerC[9 * t + 3 + c] = cornerC[9 * t + 6 + c]; cornerC[9 * t + 6 + c] = x; }
+      if (cornerT) for (let c = 0; c < 2; c++) { const x = cornerT[7 * t + 2 + c]; cornerT[7 * t + 2 + c] = cornerT[7 * t + 4 + c]; cornerT[7 * t + 4 + c] = x; }
     }
+  }
+  // Normales del archivo que apuntan hacia adentro de su pieza (en promedio): se invierten
+  if (cornerN) {
+    const agree = new Map();
+    for (let t = 0; t < triCount; t++) {
+      const root = find(tris[3 * t]);
+      let s = agree.get(root) || 0;
+      for (let c = 0; c < 3; c++) s += cornerN[9 * t + 3 * c] * faceN[3 * t] + cornerN[9 * t + 3 * c + 1] * faceN[3 * t + 1] + cornerN[9 * t + 3 * c + 2] * faceN[3 * t + 2];
+      agree.set(root, s);
+    }
+    for (let t = 0; t < triCount; t++) if (agree.get(find(tris[3 * t])) < 0) for (let c = 0; c < 9; c++) cornerN[9 * t + c] = -cornerN[9 * t + c];
   }
 
   // 3. Pseudo-normales: vértice = suma de normales de cara × ángulo; arista = suma de las 2 caras
@@ -141,10 +226,21 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
 
   // 5. Empaquetar en RGBA32F
   const nodeCount = nodes.length;
-  const triBase = 2 * nodeCount;
-  const texels = triBase + 9 * triCount;
-  const width = MESH_DATA_WIDTH;
+  const vertCount = verts.length / 3;
+  if (vertCount > 16777216) throw new Error(`La malla tiene demasiados vértices (${vertCount}; máximo 16 777 216).`);
+  const vertBase = 2 * nodeCount;
+  const triBase = vertBase + 2 * vertCount;
+  let triStride = 4;
+  const shadeBase = cornerN ? triStride : 0; if (cornerN) triStride += 3;
+  const colorBase = cornerC ? triStride : 0; if (cornerC) triStride += 3;
+  const uvBase = cornerT ? triStride : 0; if (cornerT) triStride += 2;
+  const texels = triBase + triStride * triCount;
+  // Ancho: el mínimo que deja el alto dentro del límite de la GPU (maxTextureSize). Si ni con el ancho
+  // máximo entra, fits = false: los datos sirven en la CPU (hornear la grilla) pero no como textura.
+  let width = Math.min(MESH_DATA_WIDTH, maxTextureSize);
+  while (Math.ceil(texels / width) > maxTextureSize && width < maxTextureSize) width *= 2;
   const height = Math.ceil(texels / width);
+  const fits = height <= maxTextureSize && width <= maxTextureSize;
   const data = new Float32Array(width * height * 4);
   const put = (k, x, y, z, w = 0) => { data[4 * k] = x; data[4 * k + 1] = y; data[4 * k + 2] = z; data[4 * k + 3] = w; };
   const unit = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -153,20 +249,238 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     put(2 * i, nd.min[0], nd.min[1], nd.min[2], nd.a);
     put(2 * i + 1, nd.max[0], nd.max[1], nd.max[2], nd.n);
   });
+  for (let i = 0; i < vertCount; i++) {
+    put(vertBase + 2 * i, verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]);
+    put(vertBase + 2 * i + 1, ...unit([vertN[3 * i], vertN[3 * i + 1], vertN[3 * i + 2]]));
+  }
   for (let j = 0; j < triCount; j++) {
     const t = order[j];
     const id = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
-    const k = triBase + 9 * j;
+    const k = triBase + triStride * j;
+    put(k, id[0], id[1], id[2]);
     for (let c = 0; c < 3; c++) {
-      const v = V(verts, id[c]);
-      put(k + c, v[0], v[1], v[2]);
-      put(k + 3 + c, ...unit([vertN[3 * id[c]], vertN[3 * id[c] + 1], vertN[3 * id[c] + 2]]));
       const a = id[c], b = id[(c + 1) % 3];
-      put(k + 6 + c, ...unit(edges.get(a < b ? a + ',' + b : b + ',' + a).n));
+      put(k + 1 + c, ...unit(edges.get(a < b ? a + ',' + b : b + ',' + a).n));
+      if (cornerN) put(k + shadeBase + c, cornerN[9 * t + 3 * c], cornerN[9 * t + 3 * c + 1], cornerN[9 * t + 3 * c + 2]);
+      if (cornerC) put(k + colorBase + c, cornerC[9 * t + 3 * c], cornerC[9 * t + 3 * c + 1], cornerC[9 * t + 3 * c + 2]);
+    }
+    if (cornerT) {
+      const T7 = cornerT.slice(7 * t, 7 * t + 7);
+      // Densidad: raíz del área en UV sobre el área en el espacio (para elegir el mipmap en el shader)
+      const pa = V(verts, id[0]), pb = V(verts, id[1]), pc = V(verts, id[2]);
+      const aw = Math.hypot(...cross(sub(pb, pa), sub(pc, pa)));
+      const auv = Math.abs((T7[2] - T7[0]) * (T7[5] - T7[1]) - (T7[4] - T7[0]) * (T7[3] - T7[1]));
+      put(k + uvBase, T7[0], T7[1], T7[2], T7[3]);
+      put(k + uvBase + 1, T7[4], T7[5], T7[6], aw > 0 ? Math.sqrt(auv / aw) : 0);
     }
   }
 
-  return { data, width, height, nodeCount, triBase, triCount, vertexCount: verts.length / 3, openEdges, nonManifoldEdges, depth, flipped };
+  return { data, width, widthLog2: Math.round(Math.log2(width)), height, fits, texels, nodeCount, vertBase, triBase, triStride, shadeBase, colorBase, uvBase, hasColors: !!cornerC, triCount, vertexCount: vertCount, holes, openEdges, nonManifoldEdges, depth, flipped, parts: parts.size, flippedParts };
+}
+
+// ---------------------------------------------------------------------------
+// Cerrar agujeros (closeHoles): escaneos y modelos con caras faltantes
+// ---------------------------------------------------------------------------
+// El signo por pseudo-normal supone una malla cerrada; cerca de un agujero falla (p. ej. la base de un
+// escaneo sin su cara de atrás se ve como una caja hueca con manchones). Cada borde abierto que forma un
+// bucle se rellena con triángulos en el plano que mejor lo ajusta (normal de Newell). Los bucles chicos
+// casi coplanares que caen adentro de uno grande y giran al revés son islas (parches de superficie que
+// sí están): se respetan como agujeros del polígono (puente de Eberly + corte de orejas). Si el corte
+// de orejas falla (bucle muy torcido), abanico desde el centro del bucle.
+// Muta verts / tris / faceN / corner*; devuelve { filled, triangles, left }.
+function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
+  const T = tris.length / 3, NV = verts.length / 3;
+  const key = (a, b) => a * NV + b;
+  const directed = new Map();
+  for (let i = 0; i < 3 * T; i++) {
+    const t = (i / 3) | 0, k = i % 3;
+    const e = key(tris[i], tris[3 * t + (k + 1) % 3]);
+    directed.set(e, (directed.get(e) || 0) + 1);
+  }
+  // Arista de borde a -> b (en el sentido de su triángulo): sin la opuesta y usada una sola vez
+  const next = new Map(), branching = new Set(), bcol = cornerC ? new Map() : null;
+  for (let i = 0; i < 3 * T; i++) {
+    const t = (i / 3) | 0, k = i % 3, a = tris[i], b = tris[3 * t + (k + 1) % 3];
+    if (directed.has(key(b, a)) || directed.get(key(a, b)) !== 1) continue;
+    if (next.has(a)) branching.add(a);
+    next.set(a, b);
+    if (bcol) bcol.set(a, [cornerC[9 * t + 3 * k], cornerC[9 * t + 3 * k + 1], cornerC[9 * t + 3 * k + 2]]);
+  }
+  directed.clear();
+  if (!next.size) return { filled: 0, triangles: 0, left: 0 };
+  // Bucles cerrados que no pasan por un vértice con dos bordes (esos quedan abiertos)
+  const seen = new Set(), loops = [];
+  let left = 0;
+  for (const s of next.keys()) {
+    if (seen.has(s)) continue;
+    const loop = [];
+    let v = s, ok = true;
+    while (v !== undefined && !seen.has(v)) { seen.add(v); if (branching.has(v)) ok = false; loop.push(v); v = next.get(v); }
+    if (ok && v === s && loop.length >= 3) loops.push(loop.reverse()); // al revés: así lo recorre el relleno
+    else left++;
+  }
+  const P = i => [verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]];
+  const info = loops.map(F => {
+    const n = [0, 0, 0], c = [0, 0, 0];
+    for (let i = 0; i < F.length; i++) {
+      const a = P(F[i]), b = P(F[(i + 1) % F.length]);
+      n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+      c[0] += a[0]; c[1] += a[1]; c[2] += a[2];
+    }
+    const len = Math.hypot(n[0], n[1], n[2]);
+    return { F, n: len > 0 ? n.map(x => x / len) : [0, 0, 1], area: len / 2, c: c.map(x => x / F.length) };
+  });
+  const order = info.map((_, i) => i).sort((a, b) => info[b].area - info[a].area);
+  const used = new Uint8Array(info.length);
+  let filled = 0, added = 0;
+  const emit = (a, b, c) => {
+    const pa = P(a), pb = P(b), pc = P(c);
+    const n = cross(sub(pb, pa), sub(pc, pa)), len = Math.hypot(n[0], n[1], n[2]);
+    if (!(len > 1e-20)) return;
+    tris.push(a, b, c);
+    faceN.push(n[0] / len, n[1] / len, n[2] / len);
+    if (cornerN) for (let k = 0; k < 3; k++) cornerN.push(n[0] / len, n[1] / len, n[2] / len);
+    if (cornerC) for (const id of [a, b, c]) cornerC.push(...(bcol.get(id) || [1, 1, 1]));
+    if (cornerT) cornerT.push(0, 0, 0, 0, 0, 0, -1);
+    added++;
+  };
+  for (const i of order) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const O = info[i], nU = O.n;
+    // Base del plano: (u, v, n) a derechas; el relleno de O queda antihorario
+    const u = unit3(Math.abs(nU[0]) < 0.9 ? cross(nU, [1, 0, 0]) : cross(nU, [0, 1, 0])), v = cross(nU, u);
+    const to2 = id => { const p = sub(P(id), O.c); return [dot(p, u), dot(p, v)]; };
+    let dev = 0;
+    for (const id of O.F) dev = Math.max(dev, Math.abs(dot(sub(P(id), O.c), nU)));
+    const tol = Math.max(2 * dev, 0.01 * Math.sqrt(O.area));
+    const outer2 = O.F.map(to2);
+    const holes = [];
+    for (const j of order) {
+      if (used[j] || info[j].area >= O.area) continue;
+      const H = info[j];
+      if (dot(H.n, nU) > -0.9) continue; // una isla gira al revés que el borde de afuera
+      if (H.F.some(id => Math.abs(dot(sub(P(id), O.c), nU)) > tol)) continue;
+      if (!pointInPoly(to2(H.F[0]), outer2)) continue;
+      used[j] = 1;
+      holes.push(H.F);
+    }
+    // Polígono con agujeros -> un solo polígono (puentes), después corte de orejas
+    let poly = O.F.slice();
+    const pts = new Map();
+    const pt = id => { let q = pts.get(id); if (!q) pts.set(id, q = to2(id)); return q; };
+    holes.sort((a, b) => Math.max(...b.map(id => pt(id)[0])) - Math.max(...a.map(id => pt(id)[0])));
+    for (const H of holes) poly = bridgeHole(poly, H, pt) || poly;
+    // Un triángulo "colgante" del archivo en el borde (dos de sus aristas son borde) queda duplicado al
+    // revés por el relleno: esa arista queda no-manifold. Pasa poco (5 de 3 millones en Skeleton_Hand).
+    const tri = earClip(poly, pt);
+    if (tri) for (let k = 0; k < tri.length; k += 3) emit(tri[k], tri[k + 1], tri[k + 2]);
+    else {
+      // Abanico desde un vértice nuevo en el centro (bucle muy torcido)
+      const ci = verts.length / 3;
+      verts.push(...O.c);
+      if (bcol) { const m = [0, 0, 0]; for (const id of O.F) { const c = bcol.get(id) || [1, 1, 1]; m[0] += c[0] / O.F.length; m[1] += c[1] / O.F.length; m[2] += c[2] / O.F.length; } bcol.set(ci, m); }
+      for (let k = 0; k < poly.length; k++) emit(ci, poly[k], poly[(k + 1) % poly.length]);
+    }
+    filled += 1 + holes.length;
+  }
+  return { filled, triangles: added, left };
+}
+
+function unit3(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+
+function pointInPoly(q, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+
+const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+function inTri2(q, a, b, c) {
+  return cross2(a, b, q) >= 0 && cross2(b, c, q) >= 0 && cross2(c, a, q) >= 0;
+}
+
+// Une un agujero (horario) al polígono (antihorario) con un puente doble desde su vértice de más a la
+// derecha hasta un vértice visible del polígono (Eberly, "Triangulation by Ear Clipping"). null si no se pudo.
+function bridgeHole(poly, hole, pt) {
+  let mi = 0;
+  for (let i = 1; i < hole.length; i++) if (pt(hole[i])[0] > pt(hole[mi])[0]) mi = i;
+  const M = pt(hole[mi]);
+  let bestX = Infinity, bi = -1;
+  for (let i = 0; i < poly.length; i++) {
+    const a = pt(poly[i]), b = pt(poly[(i + 1) % poly.length]);
+    if (a[1] === b[1] || (a[1] - M[1]) * (b[1] - M[1]) > 0) continue;
+    const x = a[0] + (M[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+    if (x >= M[0] && x < bestX) { bestX = x; bi = i; }
+  }
+  if (bi < 0) return null;
+  const I = [bestX, M[1]];
+  let pi = pt(poly[bi])[0] > pt(poly[(bi + 1) % poly.length])[0] ? bi : (bi + 1) % poly.length;
+  // Un vértice del polígono adentro del triángulo (M, I, P) taparía el puente: el de menor ángulo
+  const Pp = pt(poly[pi]);
+  // Si el rayo cae justo en P (triángulo degenerado), P se ve directo
+  if (cross2(M, I, Pp) === 0) return splice(poly, pi, hole, mi);
+  const tri = cross2(M, I, Pp) > 0 ? [M, I, Pp] : [M, Pp, I];
+  let bestAng = Math.abs(Math.atan2(Pp[1] - M[1], Pp[0] - M[0]));
+  for (let k = 0; k < poly.length; k++) {
+    const q = pt(poly[k]);
+    if (k === pi || (q[0] === Pp[0] && q[1] === Pp[1]) || !inTri2(q, ...tri)) continue;
+    const ang = Math.abs(Math.atan2(q[1] - M[1], q[0] - M[0]));
+    if (ang < bestAng || (ang === bestAng && q[0] < pt(poly[pi])[0])) { bestAng = ang; pi = k; }
+  }
+  return splice(poly, pi, hole, mi);
+}
+
+// poly[..pi], el agujero desde mi dando la vuelta hasta mi otra vez, poly[pi..] (puente de ida y vuelta)
+function splice(poly, pi, hole, mi) {
+  const ring = [];
+  for (let k = 0; k <= hole.length; k++) ring.push(hole[(mi + k) % hole.length]);
+  return [...poly.slice(0, pi + 1), ...ring, ...poly.slice(pi)];
+}
+
+// Corte de orejas de un polígono antihorario (puede repetir vértices por los puentes). Devuelve los
+// triángulos (ids de a 3) o null si se traba (polígono que se cruza a sí mismo).
+function earClip(ids, pt) {
+  const n = ids.length;
+  if (n < 3) return [];
+  const prev = new Int32Array(n), next = new Int32Array(n);
+  for (let i = 0; i < n; i++) { prev[i] = (i + n - 1) % n; next[i] = (i + 1) % n; }
+  const out = [];
+  let remaining = n, cur = 0, stall = 0;
+  const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+  while (remaining > 3) {
+    const p = prev[cur], nx = next[cur];
+    const a = pt(ids[p]), b = pt(ids[cur]), c = pt(ids[nx]);
+    let ear = cross2(a, b, c) > 0;
+    if (ear) {
+      for (let k = next[nx]; k !== p; k = next[k]) {
+        const q = pt(ids[k]);
+        if (same(q, a) || same(q, b) || same(q, c)) continue;
+        if (inTri2(q, a, b, c)) { ear = false; break; }
+      }
+    }
+    if (ear) {
+      out.push(ids[p], ids[cur], ids[nx]);
+      next[p] = nx; prev[nx] = p;
+      remaining--;
+      cur = nx;
+      stall = 0;
+    } else {
+      cur = nx;
+      if (++stall > remaining) return null;
+    }
+  }
+  out.push(ids[prev[cur]], ids[cur], ids[next[cur]]);
+  return out;
+}
+
+/** Texel de la posición del vértice de la esquina c (0..2) del triángulo j (+1 = su pseudo-normal). */
+export function exactVertTexel(E, j, c) {
+  return E.vertBase + 2 * E.data[4 * (E.triBase + E.triStride * j) + c];
 }
 
 /**
@@ -177,23 +491,49 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
  *   clusters: Float32Array K*8 (min.xyz, start, max.xyz, count), startGrid, startMin, startMax,
  *   startCluster: Int32Array startGrid³ (cluster por donde arrancar en cada celda), openEdges, nonManifoldEdges }.
  * Las aristas no guardan normal: el shader resuelve ese caso con las dos caras vecinas.
+ * Con cornerNormals (normales del archivo por esquina) un vértice es una posición Y una normal: los
+ *   vértices de una arista dura se parten, y devuelve además shadeNormals (V*3, para sombrear).
+ * Con cornerColors (sRGB por esquina) el color también es parte del vértice: devuelve vertexColors (V*3).
  */
-export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientation = false, vertexNormals = null } = {}) {
-  const E = buildExactData(positions, clusterSize, { orient: !keepOrientation });
+/**
+ * Variantes de buildClusteredMesh con los datos del archivo, para el "GLSL completo": clave 'n' (normales
+ * del archivo), 'c' (colores) y 'nc' (ambos), solo las que se pueden armar. Cada una parte más vértices
+ * (una posición con otra normal o color es otro vértice); la distancia es la misma que sin ellas.
+ */
+export function buildClusterVariants(positions, clusterSize = 16, { cornerNormals = null, cornerColors = null, ...opts } = {}) {
+  const out = {};
+  if (cornerNormals) out.n = buildClusteredMesh(positions, clusterSize, { ...opts, cornerNormals });
+  if (cornerColors) out.c = buildClusteredMesh(positions, clusterSize, { ...opts, cornerColors });
+  if (cornerNormals && cornerColors) out.nc = buildClusteredMesh(positions, clusterSize, { ...opts, cornerNormals, cornerColors });
+  return out;
+}
+
+/** Clave de buildClusterVariants según lo que pide la malla (o '' = la versión sin datos del archivo). */
+export function clusterVariantKey(fileNormals, fileColors) {
+  return (fileNormals ? 'n' : '') + (fileColors ? 'c' : '');
+}
+
+export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientation = false, vertexNormals = null, cornerNormals = null, cornerColors = null, closeHoles = false } = {}) {
+  const E = buildExactData(positions, clusterSize, { orient: !keepOrientation, cornerNormals, cornerColors, closeHoles });
+  const S = E.triStride, withShade = E.shadeBase > 0, withColor = E.hasColors;
   const D = E.data;
   // Vértices únicos en el orden en que aparecen en los triángulos ya ordenados
-  const map = new Map(), verts = [], normals = [], tris = new Int32Array(3 * E.triCount);
+  const map = new Map(), verts = [], normals = [], shade = [], cols = [], tris = new Int32Array(3 * E.triCount);
   for (let j = 0; j < E.triCount; j++) {
-    const o = 4 * (E.triBase + 9 * j);
+    const o = 4 * (E.triBase + S * j);
     for (let c = 0; c < 3; c++) {
-      const op = o + 4 * c, on = o + 4 * (3 + c);
-      const key = D[op] + ',' + D[op + 1] + ',' + D[op + 2];
+      const op = 4 * exactVertTexel(E, j, c), on = op + 4, os = o + 4 * (E.shadeBase + c), oc = o + 4 * (E.colorBase + c);
+      const pkey = D[op] + ',' + D[op + 1] + ',' + D[op + 2];
+      const col = withColor ? [D[oc], D[oc + 1], D[oc + 2]] : null;
+      const key = (withShade ? pkey + '|' + D[os] + ',' + D[os + 1] + ',' + D[os + 2] : pkey) + (col ? '#' + col.join(',') : '');
       let i = map.get(key);
       if (i === undefined) {
         i = verts.length / 3;
         map.set(key, i);
         verts.push(D[op], D[op + 1], D[op + 2]);
-        normals.push(...(vertexNormals ? vertexNormals.get(key) : [D[on], D[on + 1], D[on + 2]]));
+        normals.push(...(vertexNormals ? vertexNormals.get(pkey) : [D[on], D[on + 1], D[on + 2]]));
+        if (withShade) shade.push(D[os], D[os + 1], D[os + 2]);
+        if (col) cols.push(...col);
       }
       tris[3 * j + c] = i;
     }
@@ -234,6 +574,8 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
   return {
     vertices: new Float32Array(verts),
     vertexNormals: new Float32Array(normals),
+    shadeNormals: withShade ? new Float32Array(shade) : null,
+    vertexColors: withColor ? new Float32Array(cols) : null,
     triangles: tris,
     clusters: new Float32Array(clusters),
     startGrid: G,
@@ -387,11 +729,13 @@ function triangleTouchesWedge(tri, iu, iv, planes) {
 /**
  * positions: triángulos sin indexar en espacio local (origen = centro del bbox), malla cerrada.
  * Devuelve null si no hay simetría útil; si no { cluster (como buildClusteredMesh, solo la cuña,
- * con las pseudo-normales de la malla completa), symmetry: { axis, n, mirror, phi0, copies,
- * vertexDev, keptTriangles, totalTriangles, maxErr, meanErr, size } }.
+ * con las pseudo-normales de la malla completa), variants (buildClusterVariants de la cuña),
+ * symmetry: { axis, n, mirror, phi0, copies, vertexDev, keptTriangles, totalTriangles, maxErr,
+ * meanErr, colorErr (null sin colores), size } }.
  */
-export function buildSymmetricClusterMesh(positions, clusterSize = 16) {
-  const E = buildExactData(positions);
+export function buildSymmetricClusterMesh(positions, clusterSize = 16, { cornerNormals = null, cornerColors = null, closeHoles = false } = {}) {
+  const E = buildExactData(positions, undefined, { cornerNormals, cornerColors, closeHoles });
+  const S = E.triStride, withShade = E.shadeBase > 0;
   if (E.openEdges || E.nonManifoldEdges) return null;
   const D = E.data;
   // Vértices únicos y pseudo-normales de la malla completa (ya orientada)
@@ -399,7 +743,7 @@ export function buildSymmetricClusterMesh(positions, clusterSize = 16) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let j = 0; j < E.triCount; j++) {
     for (let c = 0; c < 3; c++) {
-      const op = 4 * (E.triBase + 9 * j + c), on = 4 * (E.triBase + 9 * j + 3 + c);
+      const op = 4 * exactVertTexel(E, j, c), on = op + 4;
       const key = D[op] + ',' + D[op + 1] + ',' + D[op + 2];
       if (!normals.has(key)) {
         normals.set(key, [D[on], D[on + 1], D[on + 2]]);
@@ -420,12 +764,19 @@ export function buildSymmetricClusterMesh(positions, clusterSize = 16) {
   const a0 = sym.mirror ? sym.phi0 : sym.phi0 - 1.5 * w;
   const a1 = sym.mirror ? sym.phi0 + w / 2 : sym.phi0 + 1.5 * w;
   const planes = [[-Math.sin(a0), Math.cos(a0)], [Math.sin(a1), -Math.cos(a1)]];
-  const kept = [];
+  const kept = [], keptN = [], keptC = [];
   for (let j = 0; j < E.triCount; j++) {
-    const tri = [0, 1, 2].map(c => { const o = 4 * (E.triBase + 9 * j + c); return [D[o], D[o + 1], D[o + 2]]; });
-    if (triangleTouchesWedge(tri, iu, iv, planes)) kept.push(...tri[0], ...tri[1], ...tri[2]);
+    const tri = [0, 1, 2].map(c => { const o = 4 * exactVertTexel(E, j, c); return [D[o], D[o + 1], D[o + 2]]; });
+    if (!triangleTouchesWedge(tri, iu, iv, planes)) continue;
+    kept.push(...tri[0], ...tri[1], ...tri[2]);
+    if (withShade) for (let c = 0; c < 3; c++) { const o = 4 * (E.triBase + S * j + E.shadeBase + c); keptN.push(D[o], D[o + 1], D[o + 2]); }
+    if (E.hasColors) for (let c = 0; c < 3; c++) { const o = 4 * (E.triBase + S * j + E.colorBase + c); keptC.push(D[o], D[o + 1], D[o + 2]); }
   }
   const cluster = buildClusteredMesh(new Float32Array(kept), clusterSize, { keepOrientation: true, vertexNormals: normals });
+  // Con normales o colores del archivo: la misma cuña con los vértices partidos (ver buildClusterVariants)
+  const variants = buildClusterVariants(new Float32Array(kept), clusterSize, { keepOrientation: true, vertexNormals: normals,
+    cornerNormals: withShade ? new Float32Array(keptN) : null, cornerColors: E.hasColors ? new Float32Array(keptC) : null });
+  for (const v of Object.values(variants)) { v.openEdges = 0; v.nonManifoldEdges = 0; }
   cluster.openEdges = 0; // la cuña es abierta, la malla completa no
   cluster.nonManifoldEdges = 0;
 
@@ -465,10 +816,48 @@ export function buildSymmetricClusterMesh(positions, clusterSize = 16) {
     const e = Math.abs(wedgeSd(x, y, z) - full(x, y, z));
     maxErr = Math.max(maxErr, e); sumErr += e; count++;
   }
+  // Colores: la simetría de la forma no garantiza la de los colores (una franja de otro color de un solo
+  // lado). colorErr = mayor diferencia de un canal (0..1) entre el color de un punto de la superficie y el
+  // de la cuña plegada en ese punto.
+  let colorErr = null;
+  if (variants.c) {
+    const M = variants.c, MT = M.triangles, MV = M.vertices, MC = M.vertexColors;
+    const bary = (p, a, b, c) => {
+      const v0 = sub(b, a), v1 = sub(c, a), v2 = sub(p, a);
+      const d00 = dot(v0, v0), d01 = dot(v0, v1), d11 = dot(v1, v1), d20 = dot(v2, v0), d21 = dot(v2, v1), den = d00 * d11 - d01 * d01 || 1;
+      const v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+      return [1 - v - w, v, w];
+    };
+    colorErr = 0;
+    for (let i = 0; i < 600; i++) {
+      const j = Math.floor(rnd() * E.triCount), o = 4 * (E.triBase + S * j + E.colorBase);
+      const ov = [0, 1, 2].map(c => 4 * exactVertTexel(E, j, c));
+      let u = rnd(), v = rnd();
+      if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      const wt = [1 - u - v, u, v];
+      const p = [0, 1, 2].map(k => wt[0] * D[ov[0] + k] + wt[1] * D[ov[1] + k] + wt[2] * D[ov[2] + k]);
+      const want = [0, 1, 2].map(ch => wt.reduce((s, wc, c) => s + wc * D[o + 4 * c + ch], 0));
+      foldSymmetry(sym, p[0], p[1], p[2], q);
+      let best = Infinity, bt = 0;
+      for (let t = 0; t < MT.length; t += 3) {
+        const A = 3 * MT[t], B = 3 * MT[t + 1], C = 3 * MT[t + 2];
+        closestPtTri(q[0], q[1], q[2], MV[A], MV[A + 1], MV[A + 2], MV[B], MV[B + 1], MV[B + 2], MV[C], MV[C + 1], MV[C + 2], cp);
+        const d2 = (q[0] - cp[0]) ** 2 + (q[1] - cp[1]) ** 2 + (q[2] - cp[2]) ** 2;
+        if (d2 < best) { best = d2; bt = t; }
+      }
+      const ids = [MT[bt], MT[bt + 1], MT[bt + 2]];
+      const b = bary(q, ...ids.map(id => [MV[3 * id], MV[3 * id + 1], MV[3 * id + 2]]));
+      for (let ch = 0; ch < 3; ch++) {
+        const got = ids.reduce((s, id, c) => s + b[c] * MC[3 * id + ch], 0);
+        colorErr = Math.max(colorErr, Math.abs(got - want[ch]));
+      }
+    }
+  }
   return {
     cluster,
+    variants,
     symmetry: { axis: sym.axis, n: sym.n, mirror: sym.mirror, phi0: sym.phi0, copies: sym.copies, vertexDev: sym.vertexDev,
-      keptTriangles: kept.length / 9, totalTriangles: E.triCount, maxErr, meanErr: sumErr / count, size }
+      keptTriangles: kept.length / 9, totalTriangles: E.triCount, maxErr, meanErr: sumErr / count, colorErr, size }
   };
 }
 
@@ -478,7 +867,7 @@ export function buildSymmetricClusterMesh(positions, clusterSize = 16) {
  * Sin reservar memoria por llamada: sirve para hornear grillas grandes.
  */
 export function createSignedDistance(E) {
-  const D = E.data, triBase = E.triBase;
+  const D = E.data, triBase = E.triBase, vertBase = E.vertBase, S = E.triStride;
   const stack = new Int32Array(MESH_STACK_SIZE);
   const cp = new Float64Array(3);
   const boxD2 = (k, px, py, pz) => {
@@ -504,8 +893,9 @@ export function createSignedDistance(E) {
       if (count > 0) {
         const start = Math.round(D[o0 + 3]);
         for (let j = 0; j < count; j++) {
-          const o = 4 * (triBase + 9 * (start + j));
-          const feat = closestPtTri(px, py, pz, D[o], D[o + 1], D[o + 2], D[o + 4], D[o + 5], D[o + 6], D[o + 8], D[o + 9], D[o + 10], cp);
+          const o = 4 * (triBase + S * (start + j));
+          const a = 4 * (vertBase + 2 * D[o]), b = 4 * (vertBase + 2 * D[o + 1]), c = 4 * (vertBase + 2 * D[o + 2]);
+          const feat = closestPtTri(px, py, pz, D[a], D[a + 1], D[a + 2], D[b], D[b + 1], D[b + 2], D[c], D[c + 1], D[c + 2], cp);
           const dx = px - cp[0], dy = py - cp[1], dz = pz - cp[2];
           const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 < best) { best = d2; found = true; bx = cp[0]; by = cp[1]; bz = cp[2]; bestTri = start + j; bestFeat = feat; }
@@ -517,14 +907,16 @@ export function createSignedDistance(E) {
       }
     }
     if (!found) return signedDistance(px, py, pz);
-    const o = 4 * (triBase + 9 * bestTri);
+    const o = 4 * (triBase + S * bestTri);
+    const a = 4 * (vertBase + 2 * D[o]), b = 4 * (vertBase + 2 * D[o + 1]), c = 4 * (vertBase + 2 * D[o + 2]);
     let nx, ny, nz;
     if (bestFeat === 0) {
-      const ux = D[o + 4] - D[o], uy = D[o + 5] - D[o + 1], uz = D[o + 6] - D[o + 2];
-      const vx = D[o + 8] - D[o], vy = D[o + 9] - D[o + 1], vz = D[o + 10] - D[o + 2];
+      const ux = D[b] - D[a], uy = D[b + 1] - D[a + 1], uz = D[b + 2] - D[a + 2];
+      const vx = D[c] - D[a], vy = D[c + 1] - D[a + 1], vz = D[c + 2] - D[a + 2];
       nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
     } else {
-      const on = o + 4 * (2 + bestFeat); // vértices A/B/C -> texels 3..5, aristas AB/BC/CA -> 6..8
+      // vértice A/B/C (1..3): su pseudo-normal (texel siguiente a la posición); arista AB/BC/CA (4..6): texels 1..3
+      const on = bestFeat <= 3 ? [a, b, c][bestFeat - 1] + 4 : o + 4 * (bestFeat - 3);
       nx = D[on]; ny = D[on + 1]; nz = D[on + 2];
     }
     const s = (px - bx) * nx + (py - by) * ny + (pz - bz) * nz >= 0 ? 1 : -1;

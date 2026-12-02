@@ -42,8 +42,9 @@ function makeRng(seed) {
 // ---------------------------------------------------------------------------
 // Muestras: distancia exacta (BVH de mesh-exact-data.js) con signo por pseudo-normal
 // ---------------------------------------------------------------------------
-function buildSampler(positions, scale) {
-  const signedDistance = createSignedDistance(buildExactData(positions));
+function buildSampler(positions, scale, closeHoles = false) {
+  // Con closeHoles, la misma malla cerrada que la vista exacta (si no, el signo falla cerca de los agujeros)
+  const signedDistance = createSignedDistance(buildExactData(positions, undefined, { closeHoles }));
   // Distancia normalizada en un punto normalizado
   return (x, y, z) => signedDistance(x * scale, y * scale, z * scale) / scale;
 }
@@ -227,7 +228,7 @@ function createNetwork(sizes, rng) {
   return { layers, forward, backward, adamStep };
 }
 
-function train({ jobId, positions, width, hidden, iterations, band, edgeFraction }) {
+function train({ jobId, positions, width, hidden, iterations, band, edgeFraction, closeHoles = false }) {
   const BAND = band > 0 && band <= 0.5 ? band : DEFAULT_BAND;
   const EDGE_FRACTION = Math.max(0, Math.min(1, edgeFraction || 0));
   const t0 = performance.now();
@@ -244,7 +245,7 @@ function train({ jobId, positions, width, hidden, iterations, band, edgeFraction
   if (!(scale > 0)) throw new Error('La malla no tiene volumen (todos los vértices coinciden).');
 
   const rng = makeRng(12345);
-  const sdf = buildSampler(positions, scale);
+  const sdf = buildSampler(positions, scale, closeHoles);
   const pick = makeSurfacePicker(positions, scale, rng);
   const pickEdge = EDGE_FRACTION > 0 ? makeEdgePicker(positions, scale, rng) : null;
 

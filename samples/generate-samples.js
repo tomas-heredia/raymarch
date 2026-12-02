@@ -7,6 +7,15 @@
 //   l-shape-cm.obj -> igual pero en centímetros (x100), para probar el Tamaño del nodo sdMesh.
 //   l-shape.stl  -> Z arriba (como exporta Blender por defecto).
 //   l-shape.glb  -> jerarquía padre/hijo con traslaciones que centran la pieza en X y Z.
+//   l-shape-espejo.glb -> la L y una copia con escala negativa (espejo en X): prueba la orientación.
+//   torus-normales-espejo.glb -> el toro con normales suaves (atributo NORMAL) dos veces: tal cual y
+//     espejado con escala no uniforme: prueba el sombreado "Del archivo" (matriz de normales + espejo).
+//   colores.glb -> la L con dos materiales (tapas rojas, costados azules) y el toro con colores de
+//     vértice (COLOR_0, degradé): prueba "Color: Del archivo".
+//   torus-colores.obj -> el toro con colores de vértice en el OBJ ('v x y z r g b', en sRGB).
+//   textura.glb -> la L con una textura de cuadrantes (orientación) y el toro con franjas repetidas
+//     (REPEAT, segunda textura de otro tamaño): prueba las texturas de la vista exacta.
+//   caja-abierta.obj -> caja con un agujero con isla (arriba) y uno simple (abajo): prueba "Cerrar agujeros".
 // Los bounding boxes esperados están en samples/README.md.
 // ============================================================================
 
@@ -83,14 +92,12 @@ const bin = Buffer.alloc(binLength + pad4(binLength));
 posBytes.copy(bin, 0);
 idxBytes.copy(bin, idxOffset);
 
+function writeGlb(file, rootNodes, nodes) {
 const gltf = {
   asset: { version: '2.0', generator: 'sdfeditor samples/generate-samples.js' },
   scene: 0,
-  scenes: [{ nodes: [0] }],
-  nodes: [
-    { name: 'Padre', translation: [0, 0.5, 0], children: [1] },
-    { name: 'LShape', translation: [-1, -0.5, -0.5], mesh: 0 }
-  ],
+  scenes: [{ nodes: rootNodes }],
+  nodes,
   meshes: [{ name: 'LShape', primitives: [{ attributes: { POSITION: 0 }, indices: 1, mode: 4 }] }],
   buffers: [{ byteLength: bin.length }],
   bufferViews: [
@@ -116,9 +123,21 @@ const chunk = (type, data) => {
   h.writeUInt32LE(type, 4);
   return Buffer.concat([h, data]);
 };
-fs.writeFileSync(out('l-shape.glb'), Buffer.concat([header, chunk(0x4e4f534a, json), chunk(0x004e4942, bin)]));
+fs.writeFileSync(out(file), Buffer.concat([header, chunk(0x4e4f534a, json), chunk(0x004e4942, bin)]));
+}
+writeGlb('l-shape.glb', [0], [
+  { name: 'Padre', translation: [0, 0.5, 0], children: [1] },
+  { name: 'LShape', translation: [-1, -0.5, -0.5], mesh: 0 }
+]);
+// La misma malla dos veces: tal cual y espejada con escala (-1, 1, 1). El espejo invierte el orden
+// de los vértices y el importador tiene que darlo vuelta (glTF: determinante negativo).
+// Mundo: la L en X 0.25..2.25 y su reflejo en X -2.25..-0.25.
+writeGlb('l-shape-espejo.glb', [0, 1], [
+  { name: 'LShape', translation: [0.25, 0, 0], mesh: 0 },
+  { name: 'LShapeEspejo', translation: [-0.25, 0, 0], scale: [-1, 1, 1], mesh: 0 }
+]);
 
-console.log(`OK: ${vertices.length} vértices, ${triangles.length} triángulos -> l-shape.obj / .stl / .glb`);
+console.log(`OK: ${vertices.length} vértices, ${triangles.length} triángulos -> l-shape.obj / .stl / .glb, l-shape-espejo.glb`);
 
 // --- Toro low-poly (Y arriba): forma con agujero para probar el signo (winding number) del ----
 // "GLSL completo". R = 1 (radio mayor, anillo en el plano XZ), r = 0.4, 16 x 8 segmentos = 256 triángulos.
@@ -149,6 +168,230 @@ const torusObj = [
 ].join('\n') + '\n';
 fs.writeFileSync(out('torus-lowpoly.obj'), torusObj);
 console.log(`OK: ${tv.length} vértices, ${tt.length} triángulos -> torus-lowpoly.obj`);
+
+// --- Toro con normales suaves en GLB (atributo NORMAL), dos instancias -----------------------
+// Normal analítica del toro en cada vértice (desde el centro del tubo). Nodo 1 tal cual en X +2;
+// nodo 2 en X -2 con escala (-1, 2, 1): espejo (determinante negativo) y no uniforme, así que la
+// normal correcta en el mundo es la de la inversa traspuesta: (-nx, ny / 2, nz) normalizada.
+// Bbox esperado: min (-3.4, -0.8, -1.4) · max (3.4, 0.8, 1.4).
+{
+  const tn = [];
+  for (let i = 0; i < SEG_MAJOR; i++) {
+    const u = (i / SEG_MAJOR) * 2 * Math.PI;
+    for (let j = 0; j < SEG_MINOR; j++) {
+      const v = (j / SEG_MINOR) * 2 * Math.PI;
+      tn.push([Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u)]);
+    }
+  }
+  const P = Buffer.from(new Float32Array(tv.flat()).buffer);
+  const N = Buffer.from(new Float32Array(tn.flat()).buffer);
+  const I = Buffer.from(new Uint16Array(tt.flat()).buffer);
+  const b = Buffer.concat([P, N, I, Buffer.alloc(pad4(I.length))]);
+  const gltf = {
+    asset: { version: '2.0', generator: 'sdfeditor samples/generate-samples.js' },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [
+      { name: 'Toro', translation: [2, 0, 0], mesh: 0 },
+      { name: 'ToroEspejo', translation: [-2, 0, 0], scale: [-1, 2, 1], mesh: 0 }
+    ],
+    meshes: [{ name: 'Toro', primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, mode: 4 }] }],
+    buffers: [{ byteLength: b.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: P.length, target: 34962 },
+      { buffer: 0, byteOffset: P.length, byteLength: N.length, target: 34962 },
+      { buffer: 0, byteOffset: P.length + N.length, byteLength: I.length, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: tv.length, type: 'VEC3', min: [-1.4, -0.4, -1.4], max: [1.4, 0.4, 1.4] },
+      { bufferView: 1, componentType: 5126, count: tn.length, type: 'VEC3' },
+      { bufferView: 2, componentType: 5123, count: tt.length * 3, type: 'SCALAR' }
+    ]
+  };
+  let json = Buffer.from(JSON.stringify(gltf), 'utf8');
+  json = Buffer.concat([json, Buffer.alloc(pad4(json.length), 0x20)]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + json.length + 8 + b.length, 8);
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32LE(data.length, 0); h.writeUInt32LE(type, 4); return Buffer.concat([h, data]); };
+  fs.writeFileSync(out('torus-normales-espejo.glb'), Buffer.concat([header, chunk(0x4e4f534a, json), chunk(0x004e4942, b)]));
+  console.log(`OK: ${tt.length * 2} triángulos con normales -> torus-normales-espejo.glb`);
+}
+
+// --- Colores ------------------------------------------------------------------------------------
+// Color de vértice del toro (sRGB): rojo según el ángulo alrededor de Y, verde según la altura.
+const torusColor = ([x, y, z]) => [0.5 + 0.5 * Math.cos(Math.atan2(z, x)), 0.5 + 0.5 * y / TORUS_r, 0.2].map(c => Number(c.toFixed(4)) + 0);
+const srgbToLinear = c => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+
+// OBJ con colores de vértice (extensión común de Blender/MeshLab: 'v x y z r g b', valores sRGB).
+// Bbox esperado: el del toro, min (-1.4, -0.4, -1.4) · max (1.4, 0.4, 1.4).
+fs.writeFileSync(out('torus-colores.obj'), [
+  `# Toro low-poly con colores de vertice (sRGB), ${tt.length} triangulos`,
+  'o TorusColores',
+  ...tv.map(v => `v ${v.join(' ')} ${torusColor(v).join(' ')}`),
+  ...tt.map(t => `f ${t.map(i => i + 1).join(' ')}`)
+].join('\n') + '\n');
+console.log(`OK: ${tt.length} triángulos con colores de vértice -> torus-colores.obj`);
+
+// GLB: la L (mundo X 0..2, como l-shape.obj, corrida a X +1.5) con dos materiales: tapas (primeros 8
+// triángulos) rojas y costados azules; y el toro en X -2 con COLOR_0 (lineal, como pide glTF) = torusColor.
+// Bbox esperado: min (-3.4, -0.4, -1.4) · max (3.5, 3, 1.4).
+{
+  const P = Buffer.from(new Float32Array(vertices.flat()).buffer);
+  const Icap = Buffer.from(new Uint16Array(triangles.slice(0, 8).flat()).buffer);
+  const Iside = Buffer.from(new Uint16Array(triangles.slice(8).flat()).buffer);
+  const TP = Buffer.from(new Float32Array(tv.flat()).buffer);
+  const TC = Buffer.from(new Float32Array(tv.map(v => torusColor(v).map(srgbToLinear)).flat()).buffer);
+  const TI = Buffer.from(new Uint16Array(tt.flat()).buffer);
+  const parts = [P, Icap, Iside, TP, TC, TI];
+  const views = [], chunks = [];
+  let off = 0;
+  for (const p of parts) {
+    views.push({ buffer: 0, byteOffset: off, byteLength: p.length });
+    chunks.push(p, Buffer.alloc(pad4(p.length)));
+    off += p.length + pad4(p.length);
+  }
+  const b = Buffer.concat(chunks);
+  const gltf = {
+    asset: { version: '2.0', generator: 'sdfeditor samples/generate-samples.js' },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [
+      { name: 'LColores', translation: [1.5, 0, -0.5], mesh: 0 },
+      { name: 'ToroColores', translation: [-2, 0, 0], mesh: 1 }
+    ],
+    materials: [
+      { name: 'Rojo', pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } },
+      { name: 'Azul', pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } },
+      { name: 'Blanco', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1] } }
+    ],
+    meshes: [
+      { name: 'LColores', primitives: [
+        { attributes: { POSITION: 0 }, indices: 1, material: 0, mode: 4 },
+        { attributes: { POSITION: 0 }, indices: 2, material: 1, mode: 4 }
+      ] },
+      { name: 'ToroColores', primitives: [{ attributes: { POSITION: 3, COLOR_0: 4 }, indices: 5, material: 2, mode: 4 }] }
+    ],
+    buffers: [{ byteLength: b.length }],
+    bufferViews: views,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: vertices.length, type: 'VEC3', min: [0, 0, 0], max: [2, 3, DEPTH] },
+      { bufferView: 1, componentType: 5123, count: 24, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5123, count: (triangles.length - 8) * 3, type: 'SCALAR' },
+      { bufferView: 3, componentType: 5126, count: tv.length, type: 'VEC3', min: [-1.4, -0.4, -1.4], max: [1.4, 0.4, 1.4] },
+      { bufferView: 4, componentType: 5126, count: tv.length, type: 'VEC3' },
+      { bufferView: 5, componentType: 5123, count: tt.length * 3, type: 'SCALAR' }
+    ]
+  };
+  let json = Buffer.from(JSON.stringify(gltf), 'utf8');
+  json = Buffer.concat([json, Buffer.alloc(pad4(json.length), 0x20)]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + json.length + 8 + b.length, 8);
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32LE(data.length, 0); h.writeUInt32LE(type, 4); return Buffer.concat([h, data]); };
+  fs.writeFileSync(out('colores.glb'), Buffer.concat([header, chunk(0x4e4f534a, json), chunk(0x004e4942, b)]));
+  console.log(`OK: L con 2 materiales + toro con COLOR_0 -> colores.glb`);
+}
+
+// --- Texturas (PNG embebido) --------------------------------------------------------------------
+// PNG RGB sin compresión externa (zlib de Node). px(x, y) -> [r, g, b] 0..255, y = 0 arriba.
+function makePng(w, h, px) {
+  const zlib = require('zlib');
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2; // 8 bits, RGB
+  const raw = Buffer.alloc((3 * w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(px(x, y), y * (3 * w + 1) + 1 + 3 * x);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+// Cuadrantes 64×64 (arriba-izq. rojo, arriba-der. verde, abajo-izq. azul, abajo-der. blanco) con una
+// grilla negra cada 8 píxeles: muestra la orientación y el filtrado.
+const pngQuad = makePng(64, 64, (x, y) => (x % 8 === 0 || y % 8 === 0) ? [0, 0, 0]
+  : y < 32 ? (x < 32 ? [230, 40, 40] : [40, 200, 60]) : (x < 32 ? [40, 70, 230] : [245, 245, 245]));
+// Franjas 32×8: amarillo / violeta a lo ancho (u); el toro la repite 4 veces alrededor (REPEAT)
+const pngStripes = makePng(32, 8, x => (x < 16 ? [250, 210, 40] : [140, 50, 200]));
+{
+  // La L con UV planas en XY: u = x / 2, v = 1 - y / 3 (v = 0 arriba de la imagen, como glTF): la
+  // imagen se ve derecha en la cara del frente. Arriba de la L: rojo; abajo a la izq.: azul; abajo a la
+  // der. (el pie de la L): blanco. El verde (arriba a la der.) cae fuera de la L.
+  const LP = Buffer.from(new Float32Array(vertices.flat()).buffer);
+  const LUV = Buffer.from(new Float32Array(vertices.map(([x, y]) => [x / 2, 1 - y / 3]).flat()).buffer);
+  const LI = Buffer.from(new Uint16Array(triangles.flat()).buffer);
+  // Toro con la costura duplicada (17 × 9 vértices) para que las UV no salten: u = 4 · ángulo mayor / 2π
+  const TV = [], TUV = [], TT = [];
+  for (let i = 0; i <= SEG_MAJOR; i++) {
+    const u = (i / SEG_MAJOR) * 2 * Math.PI;
+    for (let j = 0; j <= SEG_MINOR; j++) {
+      const v = (j / SEG_MINOR) * 2 * Math.PI;
+      const rr = TORUS_R + TORUS_r * Math.cos(v);
+      TV.push([rr * Math.cos(u), TORUS_r * Math.sin(v), rr * Math.sin(u)].map(c => Number(c.toFixed(6)) + 0));
+      TUV.push([4 * i / SEG_MAJOR, j / SEG_MINOR]);
+    }
+  }
+  const ti = (i, j) => i * (SEG_MINOR + 1) + j;
+  for (let i = 0; i < SEG_MAJOR; i++) for (let j = 0; j < SEG_MINOR; j++) {
+    const a = ti(i, j), b = ti(i + 1, j), c = ti(i + 1, j + 1), d = ti(i, j + 1);
+    TT.push([a, d, c], [a, c, b]);
+  }
+  const parts = [LP, LUV, LI, Buffer.from(new Float32Array(TV.flat()).buffer), Buffer.from(new Float32Array(TUV.flat()).buffer),
+    Buffer.from(new Uint16Array(TT.flat()).buffer), pngQuad, pngStripes];
+  const views = [], chunks = [];
+  let off = 0;
+  for (const p of parts) {
+    views.push({ buffer: 0, byteOffset: off, byteLength: p.length });
+    chunks.push(p, Buffer.alloc(pad4(p.length)));
+    off += p.length + pad4(p.length);
+  }
+  const b = Buffer.concat(chunks);
+  const gltf = {
+    asset: { version: '2.0', generator: 'sdfeditor samples/generate-samples.js' },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [
+      { name: 'LTextura', translation: [0.5, 0, -0.5], mesh: 0 },
+      { name: 'ToroTextura', translation: [-2, 1.5, 0], mesh: 1 }
+    ],
+    images: [{ bufferView: 6, mimeType: 'image/png' }, { bufferView: 7, mimeType: 'image/png' }],
+    samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }],
+    textures: [{ source: 0, sampler: 0 }, { source: 1, sampler: 0 }],
+    materials: [
+      { name: 'Cuadrantes', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } },
+      { name: 'Franjas', pbrMetallicRoughness: { baseColorTexture: { index: 1 } } }
+    ],
+    meshes: [
+      { name: 'LTextura', primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0, mode: 4 }] },
+      { name: 'ToroTextura', primitives: [{ attributes: { POSITION: 3, TEXCOORD_0: 4 }, indices: 5, material: 1, mode: 4 }] }
+    ],
+    buffers: [{ byteLength: b.length }],
+    bufferViews: views,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: vertices.length, type: 'VEC3', min: [0, 0, 0], max: [2, 3, DEPTH] },
+      { bufferView: 1, componentType: 5126, count: vertices.length, type: 'VEC2' },
+      { bufferView: 2, componentType: 5123, count: triangles.length * 3, type: 'SCALAR' },
+      { bufferView: 3, componentType: 5126, count: TV.length, type: 'VEC3', min: [-1.4, -0.4, -1.4], max: [1.4, 0.4, 1.4] },
+      { bufferView: 4, componentType: 5126, count: TUV.length, type: 'VEC2' },
+      { bufferView: 5, componentType: 5123, count: TT.length * 3, type: 'SCALAR' }
+    ]
+  };
+  let json = Buffer.from(JSON.stringify(gltf), 'utf8');
+  json = Buffer.concat([json, Buffer.alloc(pad4(json.length), 0x20)]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + json.length + 8 + b.length, 8);
+  const chunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32LE(data.length, 0); h.writeUInt32LE(type, 4); return Buffer.concat([h, data]); };
+  fs.writeFileSync(out('textura.glb'), Buffer.concat([header, chunk(0x4e4f534a, json), chunk(0x004e4942, b)]));
+  console.log(`OK: L con textura de cuadrantes + toro con franjas -> textura.glb`);
+}
 
 // --- Blob orgánico (Y arriba): icosfera subdividida 4 veces (5120 triángulos) con el radio ------
 // deformado por ondas suaves. Al desplazar solo a lo largo del radio (y con amplitud < 1) sigue
@@ -191,3 +434,31 @@ const blobObj = [
 ].join('\n') + '\n';
 fs.writeFileSync(out('blob-organic.obj'), blobObj);
 console.log(`OK: ${bv.length} vértices, ${it.length} triángulos -> blob-organic.obj`);
+
+// --- Caja con agujeros (Y arriba): prueba "Cerrar agujeros" ---------------------------------------
+// Caja X 0..3, Y 0..1.5, Z 0..3 hecha con caras en grilla (los bordes comparten vértices). Arriba solo
+// queda el cuadrado del centro: un agujero con una isla adentro. Abajo falta el cuadrado del centro:
+// un agujero simple. Rellenos, tiene que dar la caja exacta.
+{
+  const ids = new Map(), V = [], F = [];
+  const vid = p => { const k = p.join(','); if (!ids.has(k)) { ids.set(k, V.length + 1); V.push(p); } return ids.get(k); };
+  // Cara en grilla nu × nv desde o, lados U y V (normal hacia afuera = U × V); keep(i, j) decide cada celda
+  const face = (o, U, Vv, nu, nv, keep = () => true) => {
+    const at = (i, j) => vid([0, 1, 2].map(c => Number((o[c] + U[c] * i / nu + Vv[c] * j / nv).toFixed(6)) + 0));
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+      if (!keep(i, j)) continue;
+      const a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
+      F.push([a, b, c], [a, c, d]);
+    }
+  };
+  const X = [3, 0, 0], Y = [0, 1.5, 0], Z = [0, 0, 3];
+  face([0, 1.5, 0], Z, X, 3, 3, (i, j) => i === 1 && j === 1); // arriba: solo la isla del centro
+  face([0, 0, 0], X, Z, 3, 3, (i, j) => !(i === 1 && j === 1)); // abajo: sin el centro
+  face([0, 0, 0], Z, Y, 3, 1);  // x = 0
+  face([3, 0, 0], Y, Z, 1, 3);  // x = 3
+  face([0, 0, 0], Y, X, 1, 3);  // z = 0
+  face([0, 0, 3], X, Y, 3, 1);  // z = 3
+  fs.writeFileSync(out('caja-abierta.obj'), '# Caja con agujeros (arriba con una isla, abajo simple): prueba "Cerrar agujeros"\n' +
+    V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
+  console.log(`OK: caja abierta, ${F.length} triángulos -> caja-abierta.obj`);
+}
