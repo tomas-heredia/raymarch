@@ -611,6 +611,11 @@ html, body {
 }
 .mesh-warning { font-size: 11px; color: var(--accent-amber); }
 .mesh-hint { font-size: 10.5px; color: var(--text-dim); }
+.mesh-guide { font-size: 10.5px; color: var(--text-dim); margin-bottom: 8px; }
+.mesh-guide summary { cursor: pointer; color: var(--text-muted); }
+.mesh-guide ol { margin: 6px 0 0; padding-left: 18px; }
+.mesh-guide li { margin-bottom: 4px; }
+.mesh-guide b { color: var(--text-muted); }
 .mesh-add-btn { width: 100%; margin-bottom: 8px; }
 .progress-track {
   height: 6px;

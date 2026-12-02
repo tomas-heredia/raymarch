@@ -53,10 +53,14 @@ void main() {
   //   meshId -> { tex, dims }  grilla SDF 3D R32F       -> `uniform highp sampler3D uMeshSdf_<meshId>`
   //   meshId -> { tex }        datos exactos 2D RGBA32F -> `uniform highp sampler2D uMeshData_<meshId>`
   // Las dos se leen con texelFetch (sin filtrado), así que pueden ser float32.
+  //   meshId -> { tex }        texturas de color RGBA8 (capas) -> `uniform highp sampler2DArray uMeshTex_<meshId>`
+  //   (con mipmaps y repetición; no dependen del horneado: se suben al importar)
   const meshTextures = new Map();
   const meshDataTextures = new Map();
+  const meshColorTextures = new Map();
   let dummyTex3D = null; // 1x1x1, para samplers declarados sin textura (evita conflictos de unidad)
   let dummyTex2D = null;
+  let dummyTexArray = null;
 
   function init(canvasEl, gizmoCanvasEl) {
     glCanvas = canvasEl;
@@ -81,6 +85,12 @@ void main() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    dummyTexArray = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, dummyTexArray);
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
 
     quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -111,11 +121,25 @@ void main() {
     return { fbo, tex };
   }
 
+  // Mientras se mueve la cámara, si los cuadros van lentos se dibuja a menos resolución (interactiveScale)
+  // y al soltar vuelve a resScale. Se decide al empezar con los FPS de antes y no cambia durante el
+  // movimiento (evita parpadeos).
+  let interactiveScale = 1.0;
+
+  function setInteractive(on) {
+    if (on && interactiveScale !== 1.0) return;
+    const s = on ? (fps >= 45 ? 1.0 : fps >= 20 ? 0.5 : 0.35) : 1.0;
+    if (s === interactiveScale) return;
+    interactiveScale = s;
+    resize();
+  }
+
   function resize() {
     if (!glCanvas || !gl) return;
     const rect = glCanvas.parentElement.getBoundingClientRect();
-    const w = Math.max(64, Math.floor(rect.width * resScale));
-    const h = Math.max(64, Math.floor(rect.height * resScale));
+    const scale = resScale * interactiveScale;
+    const w = Math.max(64, Math.floor(rect.width * scale));
+    const h = Math.max(64, Math.floor(rect.height * scale));
 
     if (glCanvas.width !== w || glCanvas.height !== h) {
       glCanvas.width = w;
@@ -151,14 +175,37 @@ void main() {
   //   data: Float32Array de nx*ny*nz distancias, índice = x + nx*(y + ny*z) -> textura 3D R32F;
   //   exact (opcional): { data, width, height } de mesh-exact-data.js -> textura 2D RGBA32F.
   // R32F no admite filtrado lineal: el shader interpola a mano con texelFetch.
+  // Lado máximo de textura de esta GPU (16384 en la mayoría; WebGL2 garantiza 2048)
+  function getMaxTextureSize() {
+    return gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 2048;
+  }
+
+  /**
+   * Sube la grilla y, si hay, los datos exactos. Devuelve false si los datos exactos no se pudieron
+   * subir (más grandes que la GPU o sin memoria): la grilla queda igual y quien llama muestra el error.
+   * Sin este control, WebGL rechaza la textura en silencio y el shader lee ceros (todos los triángulos
+   * en el origen: se ve una esfera).
+   */
   function uploadMeshSdf(meshId, data, nx, ny, nz, exact = null) {
-    if (!gl) return;
+    if (!gl) return false;
     deleteMeshSdf(meshId);
-    if (exact) {
-      const dtex = gl.createTexture();
+    let exactOk = true;
+    let dtex = null;
+    const max = getMaxTextureSize();
+    if (exact && (!exact.data || exact.width > max || exact.height > max)) exactOk = false;
+    if (exact && exactOk) {
+      while (gl.getError() !== gl.NO_ERROR) { /* limpiar errores anteriores */ }
+      dtex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, dtex);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, exact.width, exact.height, 0, gl.RGBA, gl.FLOAT, exact.data);
+      if (gl.getError() !== gl.NO_ERROR) {
+        exactOk = false;
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.deleteTexture(dtex);
+      }
+    }
+    if (exact && exactOk) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -177,6 +224,30 @@ void main() {
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
     gl.bindTexture(gl.TEXTURE_3D, null);
     meshTextures.set(meshId, { tex, dims: [nx, ny, nz] });
+    return exactOk;
+  }
+
+  /** texture = { width, height, layers, pixels: Uint8Array RGBA (fila 0 = arriba) } (mesh-import.js). */
+  function uploadMeshTexture(meshId, texture) {
+    if (!gl) return;
+    deleteMeshTexture(meshId);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, texture.width, texture.height, texture.layers, 0, gl.RGBA, gl.UNSIGNED_BYTE, texture.pixels);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    meshColorTextures.set(meshId, { tex });
+  }
+
+  function deleteMeshTexture(meshId) {
+    const entry = meshColorTextures.get(meshId);
+    if (entry && gl) gl.deleteTexture(entry.tex);
+    meshColorTextures.delete(meshId);
   }
 
   function deleteMeshSdf(meshId) {
@@ -206,6 +277,10 @@ void main() {
         const entry = meshDataTextures.get(info.name.slice('uMeshData_'.length));
         target = gl.TEXTURE_2D;
         tex = entry ? entry.tex : dummyTex2D;
+      } else if (info.type === gl.SAMPLER_2D_ARRAY && info.name.startsWith('uMeshTex_')) {
+        const entry = meshColorTextures.get(info.name.slice('uMeshTex_'.length));
+        target = gl.TEXTURE_2D_ARRAY;
+        tex = entry ? entry.tex : dummyTexArray;
       } else continue;
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(target, tex);
@@ -215,10 +290,14 @@ void main() {
     gl.activeTexture(gl.TEXTURE0);
   }
 
+  // Código del programa activo: si llega el mismo no se recompila (p. ej. al mover la cámara, que va en uniforms)
+  let programSource = null;
+
   function updateFragmentShader(fragSource) {
     if (!gl) return { ok: false, error: 'WebGL2 no inicializado' };
     // #version tiene que ser lo primero del código: se descartan espacios/saltos iniciales.
     fragSource = fragSource.replace(/^\s+/, '');
+    if (program && fragSource === programSource) return { ok: true, cached: true };
     const vs = compileShader(isGLSL300(fragSource) ? VERTEX_SHADER_300 : VERTEX_SHADER_100, gl.VERTEX_SHADER);
     if (vs.error) return { ok: false, error: vs.error };
 
@@ -244,6 +323,7 @@ void main() {
 
     if (program) gl.deleteProgram(program);
     program = newProg;
+    programSource = fragSource;
     return { ok: true };
   }
 
@@ -542,6 +622,14 @@ void main() {
 
       if (timeLoc) gl.uniform1f(timeLoc, elapsedTime);
       if (resLoc) gl.uniform2f(resLoc, w, h);
+      // Cámara en uniforms (solo el shader del editor los declara)
+      const cam = scene && scene.globals && scene.globals.camera;
+      const camPosLoc = gl.getUniformLocation(program, 'uCamPos');
+      if (cam && camPosLoc) {
+        gl.uniform3f(camPosLoc, Number(cam.pos.x) || 0, Number(cam.pos.y) || 0, Number(cam.pos.z) || 0);
+        gl.uniform2f(gl.getUniformLocation(program, 'uCamRot'), Number(cam.yaw) || 0, Number(cam.pitch) || 0);
+        gl.uniform1f(gl.getUniformLocation(program, 'uCamFov'), Number(cam.fov) || 1.0);
+      }
 
       if (bbLoc && fboTextures[prevFboIdx]) {
         gl.activeTexture(gl.TEXTURE0);
@@ -556,8 +644,9 @@ void main() {
       gl.viewport(0, 0, w, h);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-      // Copy/render to current FBO for backbuffer ping-pong
-      if (fbos[currentFboIdx]) {
+      // Copy/render to current FBO for backbuffer ping-pong (solo si el shader lee backbuffer: si no,
+      // dibujar dos veces cada cuadro duplica el costo, y con mallas grandes se nota)
+      if (bbLoc && fbos[currentFboIdx]) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbos[currentFboIdx]);
         gl.viewport(0, 0, w, h);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -589,7 +678,11 @@ void main() {
     getTime: () => elapsedTime,
     getFPS: () => fps,
     setResScale: (s) => { resScale = s; resize(); },
+    setInteractive,
     uploadMeshSdf,
-    deleteMeshSdf
+    deleteMeshSdf,
+    getMaxTextureSize,
+    uploadMeshTexture,
+    deleteMeshTexture
   };
 })();

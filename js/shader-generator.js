@@ -55,7 +55,20 @@ window.ShaderGenerator = (function () {
    * (conservadora), así el raymarcher nunca atraviesa la superficie.
    * Con Modulación de Tamaño, spsize reemplaza a 'size'.
    */
-  function meshPrimitive(node, info) {
+  // Rótulo del comentario de cada nodo malla: dice cómo va de verdad en este shader
+  function meshLabel(info, mode) {
+    const rep = meshRepresentation(info, mode);
+    if (rep === 'missing') return 'Mesh SDF (malla faltante)';
+    if (rep === 'neural') return 'Mesh SDF (red neuronal, aproximada)';
+    if (rep === 'exact') return 'Mesh SDF (exacta: BVH en textura + grilla)';
+    if (rep === 'triangles') {
+      if (!usesClusters(info)) return 'Mesh SDF (triángulos exactos, winding number)';
+      return info.symmetry ? 'Mesh SDF (triángulos en clusters, plegada por simetría)' : 'Mesh SDF (triángulos exactos en clusters)';
+    }
+    return info.status === 'ready' && info.grid ? 'Mesh SDF (grilla 3D)' : 'Mesh SDF (caja del bbox: SDF sin generar)';
+  }
+
+  function meshPrimitive(node, info, mode = 'grid') {
     const params = node.params || {};
     const maxDim = meshMaxDim(info);
     const num = (v, def, lo) => {
@@ -69,7 +82,7 @@ window.ShaderGenerator = (function () {
     const fn = `sdMesh_${node.meshId}`;
 
     return {
-      iqName: 'Mesh SDF (grilla 3D)',
+      iqName: meshLabel(info, mode),
       funcName: 'sdMesh',
       sizeable: true,
       sizeBase: () => size,
@@ -160,6 +173,107 @@ void meshTri(vec3 p, vec3 a, vec3 b, vec3 c, inout float d2, inout float w)
     return normalize(n);
 }`;
 
+  // --------------------------------------------------------------------------
+  // Sombreado suave de mallas ("plano congelado"). La distancia NO cambia: solo la normal.
+  // normal() evalúa de() 5 veces en un bucle (de() sigue apareciendo una sola vez en el código):
+  //  - vuelta 0, en p (meshNrmMode 1): cada malla suave anota p0 (su punto local), d0 (su distancia
+  //    exacta) y N (normales de vértice interpoladas con baricéntricas en el punto más cercano);
+  //  - vueltas 1..4, el tetraedro (meshNrmMode 2): esas mallas devuelven d0 + dot(q - p0, N), un
+  //    plano. Su gradiente es N, y como de() le aplica las mismas transformaciones del nodo (rotar,
+  //    escalar, plegar, CSG, smooth), las diferencias finitas dan N llevada al mundo sin código extra.
+  // Además ahorra búsquedas: antes la malla se buscaba 4 veces por normal, ahora 1.
+  // --------------------------------------------------------------------------
+  const NORMAL_LOOP_SMOOTH = `vec3 normal(vec3 p)
+{
+    // Vuelta 0: las mallas con sombreado suave anotan su normal interpolada en p (meshNrmMode 1).
+    // Vueltas 1..4: tetraedro; esas mallas devuelven su plano congelado (meshNrmMode 2).
+    vec3 n = vec3(0.0);
+    int n5 = 5 + int(min(time, 0.0)); // siempre 5: evita que el compilador desenrolle el bucle
+    for (int i = 0; i < 5; i++)
+    {
+        if (i >= n5) break;
+        meshNrmMode = i == 0 ? 1 : 2;
+        vec3 e = (i == 0) ? vec3(0.0) : (i == 1) ? vec3(1.0, -1.0, -1.0) : (i == 2) ? vec3(-1.0, -1.0, 1.0) : (i == 3) ? vec3(-1.0, 1.0, -1.0) : vec3(1.0, 1.0, 1.0);
+        n += e * de(p + e * det);
+    }
+    meshNrmMode = 0;
+    return normalize(n);
+}`;
+
+  const MESH_SMOOTH_HELPER = `// Sombreado suave y colores de mallas: 0 = normal, 1 = anotar (centro de normal()), 2 = plano congelado
+int meshNrmMode = 0;
+
+// Normal suave en cp, punto del triángulo (a, b, c): normales de vértice interpoladas con
+// baricéntricas. Una esquina cuya normal se aparta de la cara más que acos(cosMax) usa la de la
+// cara (arista viva, como "Smooth by Angle" de Blender); cosMax < -1: siempre suave.
+// Pesos baricéntricos de cp (punto del triángulo a, b, c), recortados al triángulo
+vec3 meshBary(vec3 cp, vec3 a, vec3 b, vec3 c)
+{
+    vec3 v0 = b - a, v1 = c - a, v2 = cp - a;
+    float d00 = dot(v0, v0), d01 = dot(v0, v1), d11 = dot(v1, v1);
+    float d20 = dot(v2, v0), d21 = dot(v2, v1);
+    float den = max(d00 * d11 - d01 * d01, 1e-30);
+    float v = clamp((d11 * d20 - d01 * d21) / den, 0.0, 1.0);
+    float w = clamp((d00 * d21 - d01 * d20) / den, 0.0, 1.0 - v);
+    return vec3(1.0 - v - w, v, w);
+}
+
+vec3 meshSmoothN(vec3 cp, vec3 a, vec3 b, vec3 c, vec3 na, vec3 nb, vec3 nc, float cosMax)
+{
+    vec3 fn = normalize(cross(b - a, c - a));
+    na = dot(na, fn) >= cosMax ? na : fn;
+    nb = dot(nb, fn) >= cosMax ? nb : fn;
+    nc = dot(nc, fn) >= cosMax ? nc : fn;
+    vec3 bw = meshBary(cp, a, b, c);
+    vec3 n = bw.x * na + bw.y * nb + bw.z * nc;
+    return dot(n, n) > 1e-12 ? normalize(n) : fn;
+}
+
+// La normal suave solo vale SOBRE la superficie de la malla. Más lejos (p. ej. la pared de una resta
+// que corta la malla por adentro) se usa el gradiente exacto, (p - cp) con el signo de la distancia,
+// con transición suave entre 4·det y 16·det.
+vec3 meshNrmBlend(vec3 p, vec3 cp, float dist, vec3 sn)
+{
+    vec3 w = p - cp;
+    if (dot(w, w) < 1e-24) return sn;
+    vec3 g = (dist >= 0.0 ? 1.0 : -1.0) * normalize(w);
+    vec3 n = mix(sn, g, smoothstep(4.0 * det, 16.0 * det, abs(dist)));
+    return dot(n, n) > 1e-12 ? normalize(n) : g;
+}`;
+
+  // cos del ángulo de arista viva para cada modo de sombreado
+  // 'file': las normales del archivo (vértices ya partidos en las aristas duras), siempre interpoladas
+  const SMOOTH_COS = { auto: Math.cos(Math.PI / 6), smooth: -2, file: -2 };
+
+  // Tabla de datos de GLSL ES 1.00 (sin arrays con valores iniciales ni texturas en el "GLSL completo"):
+  // búsqueda binaria por i, ~log2(N) comparaciones por consulta y solo asignaciones en las hojas. Sin
+  // indentación (en tablas de miles de hojas era el 73 % del archivo) y con "} else {" en una línea.
+  // leaf(k) -> sentencias de la hoja k.
+  function lookupTree(lo, hi, leaf) {
+    if (lo === hi) return leaf(lo);
+    const mid = (lo + hi) >> 1;
+    return `if (i <= ${mid}) {\n${lookupTree(lo, mid, leaf)}\n} else {\n${lookupTree(mid + 1, hi, leaf)}\n}`;
+  }
+
+  // Comentario de una tabla generada con lookupTree (el lector ve por qué hay tantos if)
+  const LOOKUP_NOTE = '// Tabla de datos: búsqueda binaria por i (GLSL ES 1.00 no tiene arrays con valores iniciales)';
+
+  // Componente de un color 0..1: 3 decimales (más fino que 1/255), literal GLSL válido.
+  function fmtColor(c) {
+    let s = String(Number(Math.min(1, Math.max(0, Number(c) || 0)).toFixed(3)));
+    if (!/[.e]/.test(s)) s += '.0';
+    return s;
+  }
+
+  // Componente de una normal de sombreado: 4 cifras (error angular < 0,01°), literal GLSL válido.
+  function fmtShade(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || Math.abs(num) < 5e-5) return '0.0';
+    let s = String(Number(num.toPrecision(4)));
+    if (!/[.e]/.test(s)) s += '.0';
+    return s;
+  }
+
   // Número corto pero preciso (6 cifras significativas) como literal GLSL válido.
   function fmtCompact(n) {
     const num = Number(n);
@@ -215,21 +329,15 @@ void meshTri(vec3 p, vec3 a, vec3 b, vec3 c, inout float d2, inout float w)
 }`;
     }
     const v3 = p => `vec3(${fmtCompact(p[0])}, ${fmtCompact(p[1])}, ${fmtCompact(p[2])})`;
-    // Árbol binario: log2(N) comparaciones por triángulo y solo asignaciones (barato de compilar)
-    function tree(lo, hi, ind) {
-      if (lo === hi) {
-        const [a, b, c] = tris[lo];
-        return `${ind}a = ${v3(a)}; b = ${v3(b)}; c = ${v3(c)};`;
-      }
-      const mid = (lo + hi) >> 1;
-      return `${ind}if (i <= ${mid})\n${ind}{\n${tree(lo, mid, ind + '    ')}\n${ind}}\n${ind}else\n${ind}{\n${tree(mid + 1, hi, ind + '    ')}\n${ind}}`;
-    }
+    // Árbol binario (lookupTree): log2(N) comparaciones por triángulo y solo asignaciones (barato de compilar)
+    const triLeaf = k => { const [a, b, c] = tris[k]; return `a = ${v3(a)}; b = ${v3(b)}; c = ${v3(c)};`; };
     const h = info.halfSize;
     const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
     return `// Malla '${label}': triángulo i (0..${N - 1}) en espacio local (origen = centro del bounding box)
+${LOOKUP_NOTE}
 void ${dataFn}(int i, out vec3 a, out vec3 b, out vec3 c)
 {
-${tree(0, N - 1, '    ')}
+${lookupTree(0, N - 1, triLeaf)}
 }
 
 float ${fn}(vec3 p)
@@ -269,7 +377,9 @@ float ${fn}(vec3 p)
   //    cortan con 'time' para que no se desenrollen. Coordenadas con fmtExact (float32 exacto).
   // tools/test-exact-sdf.js prueba una réplica en JS (clusterSdf) contra fuerza bruta.
   // --------------------------------------------------------------------------
-  function generateMeshClusterFunction(meshId, info) {
+  // smoothCos: null = sombreado plano; si no, cos del ángulo de arista viva (ver MESH_SMOOTH_HELPER)
+  // colorOn: usar los colores del archivo (M.vertexColors) como color del nodo
+  function generateMeshClusterFunction(meshId, info, smoothCos = null, colorOn = false) {
     const fn = `sdMesh_${meshId}`;
     const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
     const M = info.clusterMesh;
@@ -299,11 +409,6 @@ ${fold}
     const V = M.vertices.length / 3, N = M.triangles.length / 3, K = M.clusters.length / 8;
     const v3 = (a, o) => `vec3(${fmtExact(a[o])}, ${fmtExact(a[o + 1])}, ${fmtExact(a[o + 2])})`;
     const n3 = (a, o) => `vec3(${fmtCompact(a[o])}, ${fmtCompact(a[o + 1])}, ${fmtCompact(a[o + 2])})`; // normales: solo dan el signo
-    function tree(lo, hi, ind, leaf) {
-      if (lo === hi) return `${ind}${leaf(lo)}`;
-      const mid = (lo + hi) >> 1;
-      return `${ind}if (i <= ${mid})\n${ind}{\n${tree(lo, mid, ind + '    ', leaf)}\n${ind}}\n${ind}else\n${ind}{\n${tree(mid + 1, hi, ind + '    ', leaf)}\n${ind}}`;
-    }
     const T = M.triangles, C = M.clusters;
     const G = M.startGrid;
     const SM = M.startMin;
@@ -311,28 +416,51 @@ ${fold}
     const h = info.halfSize;
     const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
     const brk = '+ int(min(time, 0.0))'; // siempre 0: evita que el compilador desenrolle
-    return `// Malla '${label}': ${V} vértices (posición + pseudo-normal), espacio local (origen = centro del bounding box)
-void meshVert_${meshId}(int i, out vec3 v, out vec3 n)
+    const sm = smoothCos !== null;
+    // "Del archivo": cada vértice trae además su normal de sombreado (M.shadeNormals, vértices partidos
+    // por normal). 4 cifras alcanzan para sombrear (error < 0,01°) y ahorran código.
+    const fileN = sm && !!M.shadeNormals;
+    const s3 = (a, o) => `vec3(${[0, 1, 2].map(k => fmtShade(a[o + k])).join(', ')})`;
+    // Colores del archivo: cada vértice trae su color sRGB (vértices partidos por color); se anota en el
+    // centro de normal() como la normal suave. Lejos de la superficie: el color medio de la malla.
+    const colOn = colorOn && !!M.vertexColors;
+    const keep = sm || colOn; // guardar el triángulo más cercano
+    const c3 = (a, o) => `vec3(${[0, 1, 2].map(k => fmtColor(a[o + k])).join(', ')})`;
+    const meanCol = `vec3(${(info.meanColor || [0.8, 0.8, 0.8]).map(fmtColor).join(', ')})`;
+    const colGlobals = colOn ? `// Color de '${label}' en el punto anotado (centro de normal())
+vec3 meshCol_${meshId} = ${meanCol};
+
+` : '';
+    const vertOut = (fileN ? ', vs' : '') + (colOn ? ', vc' : '');
+    const smGlobals = sm ? `// Sombreado suave de '${label}': lo anotado en el centro de normal() (espacio local, ya plegado)
+vec3 meshP0_${meshId};
+vec3 meshN_${meshId};
+float meshD0_${meshId};
+
+` : '';
+    return `${smGlobals}${colGlobals}// Malla '${label}': ${V} vértices (posición + pseudo-normal${fileN ? ' + normal del archivo' : ''}${colOn ? ' + color' : ''}), espacio local (origen = centro del bounding box)
+${LOOKUP_NOTE}
+void meshVert_${meshId}(int i, out vec3 v, out vec3 n${fileN ? ', out vec3 vs' : ''}${colOn ? ', out vec3 vc' : ''})
 {
-${tree(0, V - 1, '    ', k => `v = ${v3(M.vertices, 3 * k)}; n = ${n3(M.vertexNormals, 3 * k)};`)}
+${lookupTree(0, V - 1, k => `v = ${v3(M.vertices, 3 * k)}; n = ${n3(M.vertexNormals, 3 * k)};${fileN ? ` vs = ${s3(M.shadeNormals, 3 * k)};` : ''}${colOn ? ` vc = ${c3(M.vertexColors, 3 * k)};` : ''}`)}
 }
 
 // Malla '${label}': ${N} triángulos (índices de vértice), ordenados por cluster
 void meshTriIdx_${meshId}(int i, out int a, out int b, out int c)
 {
-${tree(0, N - 1, '    ', k => `a = ${T[3 * k]}; b = ${T[3 * k + 1]}; c = ${T[3 * k + 2]};`)}
+${lookupTree(0, N - 1, k => `a = ${T[3 * k]}; b = ${T[3 * k + 1]}; c = ${T[3 * k + 2]};`)}
 }
 
 // Malla '${label}': ${K} clusters (caja, primer triángulo, cantidad)
 void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n)
 {
-${tree(0, K - 1, '    ', k => `mn = ${v3(C, 8 * k)}; mx = ${v3(C, 8 * k + 4)}; s = ${Math.round(C[8 * k + 3])}; n = ${Math.round(C[8 * k + 7])};`)}
+${lookupTree(0, K - 1, k => `mn = ${v3(C, 8 * k)}; mx = ${v3(C, 8 * k + 4)}; s = ${Math.round(C[8 * k + 3])}; n = ${Math.round(C[8 * k + 7])};`)}
 }
 
 // Malla '${label}': cluster por donde arrancar en cada celda de ${G}x${G}x${G} del bounding box
 int meshStart_${meshId}(int i)
 {
-${tree(0, G * G * G - 1, '    ', k => `return ${M.startCluster[k]};`)}
+${lookupTree(0, G * G * G - 1, k => `return ${M.startCluster[k]};`)}
     return 0;
 }
 
@@ -340,16 +468,23 @@ float ${fn}(vec3 p)
 {
     // Malla '${label}': ${N} triángulos exactos en ${K} clusters (sin textura)${symNote}
     // Lejos del bounding box alcanza con la distancia a la caja (cota inferior: el raymarching sigue siendo seguro)
-    vec3 bq = abs(p) - ${vec3Precise(h)};
+${sm ? `    if (meshNrmMode == 1) { meshN_${meshId} = vec3(0.0); meshD0_${meshId} = 1e20; }
+` : ''}${colOn ? `    if (meshNrmMode == 1) meshCol_${meshId} = ${meanCol};
+` : ''}    vec3 bq = abs(p) - ${vec3Precise(h)};
     float bd = length(max(bq, 0.0));
     if (bd > ${fmtCompact(margin)}) return bd;
 ${symFold}
-    vec3 mn, mx;
+${sm ? `    // Normal suave (tetraedro de normal()): plano congelado, sin buscar
+    if (meshNrmMode == 2) return meshD0_${meshId} + dot(p - meshP0_${meshId}, meshN_${meshId});
+` : ''}    vec3 mn, mx;
     int cs, cn;
     float best = 1e20;
     float bestS = 0.0;
     vec3 a, b, cc, na, nb, nc, v, n;
-    int ia, ib, ic;
+${fileN ? `    vec3 vs, sa, sb, sc; // normales del archivo (sombreado)
+` : ''}${colOn ? `    vec3 vc, ca, cb, ccl, bca, bcb, bcc; // colores del archivo
+` : ''}${keep ? `    vec3 ba, bb, bc, bcp${sm ? ', bna, bnb, bnc' : ''}; // el triángulo más cercano (normal suave / color)
+` : ''}    int ia, ib, ic;
     int n3 = 3 ${brk};
     int nIt = ${N + K} ${brk};
     // Arrancar por el cluster del triángulo más cercano a la celda de p (tabla ${G}³) y seguir en
@@ -380,8 +515,8 @@ ${symFold}
         for (int k = 0; k < 3; k++)
         {
             if (k >= n3) break;
-            meshVert_${meshId}(k == 0 ? ia : (k == 1 ? ib : ic), v, n);
-            if (k == 0) { a = v; na = n; } else if (k == 1) { b = v; nb = n; } else { cc = v; nc = n; }
+            meshVert_${meshId}(k == 0 ? ia : (k == 1 ? ib : ic), v, n${vertOut});
+            if (k == 0) { a = v; na = n;${fileN ? ' sa = vs;' : ''}${colOn ? ' ca = vc;' : ''} } else if (k == 1) { b = v; nb = n;${fileN ? ' sb = vs;' : ''}${colOn ? ' cb = vc;' : ''} } else { cc = v; nc = n;${fileN ? ' sc = vs;' : ''}${colOn ? ' ccl = vc;' : ''} }
         }
         int feat;
         vec3 cp = meshClosestPt(p, a, b, cc, feat);
@@ -390,10 +525,19 @@ ${symFold}
         vec3 sn = feat == 1 ? na : (feat == 2 ? nb : (feat == 3 ? nc : normalize(cross(b - a, cc - a))));
         float s = dot(w, sn);
         float tol = best * 1e-4 + 1e-12;
-        if (d2 < best - tol) { best = d2; bestS = s; }
+        if (d2 < best - tol) { best = d2; bestS = s;${keep ? ` ba = a; bb = b; bc = cc; bcp = cp;` : ''}${sm ? (fileN ? ' bna = sa; bnb = sb; bnc = sc;' : ' bna = na; bnb = nb; bnc = nc;') : ''}${colOn ? ' bca = ca; bcb = cb; bcc = ccl;' : ''} }
         else if (d2 <= best + tol) { if (abs(s) > abs(bestS)) bestS = s; best = min(best, d2); }
     }
-    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+${keep ? `    float dist = (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+    if (meshNrmMode == 1)
+    {
+${sm ? `        meshP0_${meshId} = p;
+        meshD0_${meshId} = dist;
+        meshN_${meshId} = meshNrmBlend(p, bcp, dist, meshSmoothN(bcp, ba, bb, bc, bna, bnb, bnc, ${fmtCompact(smoothCos)}));
+` : ''}${colOn ? `        vec3 bw = meshBary(bcp, ba, bb, bc);
+        meshCol_${meshId} = bw.x * bca + bw.y * bcb + bw.z * bcc;
+` : ''}    }
+    return dist;` : '    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);'}
 }`;
   }
 
@@ -500,32 +644,62 @@ vec3 meshClosestPt(vec3 p, vec3 a, vec3 b, vec3 c, out int feat)
     return a + ab * (vb * denom) + ac * (vc * denom);
 }`;
 
-  const MESH_DATA_WIDTH_LOG2 = 10; // 1024 texels de ancho (MESH_DATA_WIDTH en mesh-exact-data.js)
+  const MESH_DATA_WIDTH_LOG2 = 10; // 1024 texels de ancho por defecto (MESH_DATA_WIDTH en mesh-exact-data.js)
   const MESH_LEAF_SIZE = 4;        // MESH_LEAF_SIZE en mesh-exact-data.js
   const MESH_STACK_SIZE = 48;      // MESH_STACK_SIZE en mesh-exact-data.js
 
-  function generateMeshExactFunction(meshId, info) {
-    const fn = `sdMesh_${meshId}`;
+  // smoothCos: null = sombreado plano; si no, cos del ángulo de arista viva (ver MESH_SMOOTH_HELPER)
+  // colorOn: usar los colores del archivo (texels colorBase..+2 del triángulo) como color del nodo
+  function generateMeshExactFunction(meshId, info, smoothCos = null, colorOn = false) {
+    const sm = smoothCos !== null;
+    const colOn = colorOn && !!info.exact.hasColors;
+    // Textura de color (solo el editor): UV en los texels uvBase..uvBase+1, imagen en uMeshTex_<id>
+    const texOn = colOn && !!info.exact.uvBase && !!info.texture;
+    const keep = sm || colOn;
+    const meanCol = `vec3(${(info.meanColor || [0.8, 0.8, 0.8]).map(fmtColor).join(', ')})`;
+    // Con sombreado suave o colores, sdMesh_<id> envuelve a la búsqueda (sdMeshBase_<id>) para anotar o usar el plano
+    const fn = keep ? `sdMeshBase_${meshId}` : `sdMesh_${meshId}`;
     const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
     const { min, size, dims } = info.grid;
     const ex = info.exact;
+    // Formato indexado (buildExactData): vértices en vertBase (posición, pseudo-normal), triángulos de
+    // triStride texels (índices, normales de arista y los datos opcionales en shadeBase/colorBase/uvBase)
+    const stride = ex.triStride;
+    const vb = ex.vertBase;
+    const fileShade = sm && info.shading === 'file' && ex.shadeBase > 0; // normales del archivo
     const tex = `uMeshData_${meshId}`;
     const data = `meshData_${meshId}`;
+    // Ancho de la textura exacta (1024, o más en mallas enormes: ver buildExactData)
+    const widthLog2 = ex.widthLog2 || MESH_DATA_WIDTH_LOG2;
     // |grilla - exacta| <= √3·vóxel (interpolación trilineal de una función 1-Lipschitz)
     const slack = 1.7321 * ex.voxel;
     const h = info.halfSize;
     const maxIt = ex.nodeCount + 1; // cada nodo sale de la pila a lo sumo una vez
     return {
-      uniform: `uniform highp sampler3D uMeshSdf_${meshId};\nuniform highp sampler2D ${tex};`,
-      glsl: `vec4 ${data}(int k)
+      uniform: `uniform highp sampler3D uMeshSdf_${meshId};\nuniform highp sampler2D ${tex};${texOn ? `\nuniform highp sampler2DArray uMeshTex_${meshId};` : ''}`,
+      glsl: `${sm ? `// Sombreado suave de '${label}': lo anotado en el centro de normal() (coordenadas locales)
+vec3 meshP0_${meshId};
+vec3 meshN_${meshId};
+float meshD0_${meshId};
+
+` : ''}${colOn ? `// Color de '${label}' en el punto anotado (centro de normal())
+vec3 meshCol_${meshId} = ${meanCol};
+
+` : ''}vec4 ${data}(int k)
 {
-    return texelFetch(${tex}, ivec2(k & ${(1 << MESH_DATA_WIDTH_LOG2) - 1}, k >> ${MESH_DATA_WIDTH_LOG2}), 0);
+    return texelFetch(${tex}, ivec2(k & ${(1 << widthLog2) - 1}, k >> ${widthLog2}), 0);
 }
 
 float meshBoxD2_${meshId}(vec3 p, int ni)
 {
     vec3 q = max(max(${data}(2 * ni).xyz - p, 0.0), p - ${data}(2 * ni + 1).xyz);
     return dot(q, q);
+}
+
+// Texel de la posición del vértice idx (el siguiente tiene su pseudo-normal)
+int meshV_${meshId}(float idx)
+{
+    return ${vb} + 2 * int(idx + 0.5);
 }
 
 // Malla '${label}': distancia exacta a ${ex.triCount} triángulos (BVH de ${ex.nodeCount} nodos en textura)
@@ -557,9 +731,9 @@ float meshExact_${meshId}(vec3 p)
             for (int j = 0; j < ${MESH_LEAF_SIZE}; j++)
             {
                 if (j >= count || j >= leafMax) break;
-                int k = ${ex.triBase} + 9 * (start + j);
+                vec4 ti = ${data}(${ex.triBase} + ${stride} * (start + j));
                 int feat;
-                vec3 cp = meshClosestPt(p, ${data}(k).xyz, ${data}(k + 1).xyz, ${data}(k + 2).xyz, feat);
+                vec3 cp = meshClosestPt(p, ${data}(meshV_${meshId}(ti.x)).xyz, ${data}(meshV_${meshId}(ti.y)).xyz, ${data}(meshV_${meshId}(ti.z)).xyz, feat);
                 vec3 d = p - cp;
                 float d2 = dot(d, d);
                 if (d2 < best) { best = d2; bestCp = cp; bestTri = start + j; bestFeat = feat; }
@@ -576,11 +750,41 @@ float meshExact_${meshId}(vec3 p)
             sp += 2;
         }
     }
-    // Signo: pseudo-normal del elemento más cercano (texels 3..5 vértices, 6..8 aristas)
-    int k = ${ex.triBase} + 9 * bestTri;
-    vec3 a = ${data}(k).xyz;
-    vec3 n = bestFeat == 0 ? cross(${data}(k + 1).xyz - a, ${data}(k + 2).xyz - a) : ${data}(k + 2 + bestFeat).xyz;
-    return (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+    // Signo: pseudo-normal del elemento más cercano (vértice: texel siguiente a su posición; arista: texels 1..3)
+    int k = ${ex.triBase} + ${stride} * bestTri;
+    vec4 ti = ${data}(k);
+    int ia = meshV_${meshId}(ti.x), ib = meshV_${meshId}(ti.y), ic = meshV_${meshId}(ti.z);
+    vec3 a = ${data}(ia).xyz;
+    vec3 b = ${data}(ib).xyz;
+    vec3 c = ${data}(ic).xyz;
+    vec3 n = bestFeat == 0 ? cross(b - a, c - a)
+           : bestFeat <= 3 ? ${data}((bestFeat == 1 ? ia : bestFeat == 2 ? ib : ic) + 1).xyz
+           : ${data}(k + bestFeat - 3).xyz;
+${keep ? `    float dist = (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+${sm ? (fileShade ? `    // Centro de normal(): normales del archivo (texels ${ex.shadeBase}..${ex.shadeBase + 2} del triángulo) interpoladas en el punto más cercano
+    if (meshNrmMode == 1) meshN_${meshId} = meshNrmBlend(p, bestCp, dist, meshSmoothN(bestCp, a, b, c, ${data}(k + ${ex.shadeBase}).xyz, ${data}(k + ${ex.shadeBase + 1}).xyz, ${data}(k + ${ex.shadeBase + 2}).xyz, ${fmtCompact(smoothCos)}));
+` : `    // Centro de normal(): pseudo-normales de los vértices interpoladas en el punto más cercano
+    if (meshNrmMode == 1) meshN_${meshId} = meshNrmBlend(p, bestCp, dist, meshSmoothN(bestCp, a, b, c, ${data}(ia + 1).xyz, ${data}(ib + 1).xyz, ${data}(ic + 1).xyz, ${fmtCompact(smoothCos)}));
+`) : ''}${colOn ? `    // Color del archivo: sRGB por esquina (texels ${ex.colorBase}..${ex.colorBase + 2} del triángulo)
+    if (meshNrmMode == 1)
+    {
+        vec3 bw = meshBary(bestCp, a, b, c);
+        vec3 col = vec3(0.0);
+        for (int i = 0; i < 3; i++) col += bw[i] * ${data}(k + ${ex.colorBase} + i).rgb;
+${texOn ? `        // Textura: UV interpoladas (texels ${info.exact.uvBase}..${info.exact.uvBase + 1}: uA vA uB vB, uC vC capa densidad)
+        vec4 t0 = ${data}(k + ${info.exact.uvBase});
+        vec4 t1 = ${data}(k + ${info.exact.uvBase + 1});
+        if (t1.z >= 0.0)
+        {
+            vec2 uv = bw.x * t0.xy + bw.y * t0.zw + bw.z * t1.xy;
+            // Mipmap a mano (adentro de normal() no hay derivadas): texels por píxel = tamaño del
+            // píxel en el mundo × UV por unidad del triángulo × lado de la textura
+            float lod = log2(max(meshPix * t1.w * ${fmtCompact(info.texture.size)}, 1.0));
+            col *= textureLod(uMeshTex_${meshId}, vec3(uv, t1.z), lod).rgb; // sRGB × sRGB = lineal × lineal (gamma 2,2)
+        }
+` : ''}        meshCol_${meshId} = col;
+    }
+` : ''}    return dist;` : `    return (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);`}
 }
 
 float ${fn}(vec3 p)
@@ -609,7 +813,18 @@ float ${fn}(vec3 p)
     const float slack = ${fmtPrecise(slack)};
     if (abs(d) > 2.0 * slack) return d - sign(d) * slack;
     return meshExact_${meshId}(p + ${vec3Precise(ex.center)});
-}`
+}${keep ? `
+
+float sdMesh_${meshId}(vec3 p)
+{
+${sm ? `    // Tetraedro de normal(): plano congelado (gradiente = normal suave), sin buscar
+    if (meshNrmMode == 2) return meshD0_${meshId} + dot(p - meshP0_${meshId}, meshN_${meshId});
+    if (meshNrmMode == 1) meshN_${meshId} = vec3(0.0); // lejos de la superficie no se busca: sin normal
+` : ''}${colOn ? `    if (meshNrmMode == 1) meshCol_${meshId} = ${meanCol}; // lejos: color medio
+` : ''}    float d = sdMeshBase_${meshId}(p);
+${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; }
+` : ''}    return d;
+}` : ''}`
     };
   }
 
@@ -638,15 +853,15 @@ float ${fn}(vec3 p)
   }
 
   /** Devuelve { uniform, glsl }. */
-  function generateMeshFunction(meshId, info, mode = 'grid') {
+  function generateMeshFunction(meshId, info, mode = 'grid', smoothCos = null, colorOn = false) {
     const fn = `sdMesh_${meshId}`;
     const label = String(info?.name || meshId).replace(/[\r\n]+/g, ' ');
     const rep = meshRepresentation(info, mode);
     if (rep === 'neural') return { uniform: null, glsl: generateMeshNeuralFunction(meshId, info) };
-    if (rep === 'exact') return generateMeshExactFunction(meshId, info);
+    if (rep === 'exact') return generateMeshExactFunction(meshId, info, smoothCos, colorOn);
     if (rep === 'triangles') {
       // Malla cerrada: clusters + pseudo-normales (exacto y rápido). Abierta: winding number sobre todos.
-      return { uniform: null, glsl: usesClusters(info) ? generateMeshClusterFunction(meshId, info) : generateMeshTrianglesFunction(meshId, info) };
+      return { uniform: null, glsl: usesClusters(info) ? generateMeshClusterFunction(meshId, info, smoothCos, colorOn) : generateMeshTrianglesFunction(meshId, info) };
     }
     if (!info) {
       return {
@@ -664,7 +879,7 @@ float ${fn}(vec3 p)
         uniform: `uniform highp sampler3D uMeshSdf_${meshId};`,
         glsl: `float ${fn}(vec3 p)
 {
-    // Malla '${label}': SDF en grilla ${dims[0]}x${dims[1]}x${dims[2]} (textura 3D R16F)
+    // Malla '${label}': SDF en grilla ${dims[0]}x${dims[1]}x${dims[2]} (textura 3D R32F)
     const vec3 gmin = ${vec3Precise(min)};
     const vec3 gsize = ${vec3Precise(size)};
     const vec3 res = vec3(${fmt(dims[0])}, ${fmt(dims[1])}, ${fmt(dims[2])});
@@ -701,12 +916,13 @@ float ${fn}(vec3 p)
     };
   }
 
-  function generateNodeCode(node, idx, meshInfos = {}) {
+  // coloredMeshIds: mallas cuyo color sale del archivo (meshCol_<id>, anotado en el centro de normal())
+  function generateNodeCode(node, idx, meshInfos = {}, meshMode = 'grid', coloredMeshIds = null) {
     const n = idx + 1;
     const pVar = `p${n}`;
     const dVar = `geo${n}`;
     const colVar = `col${n}`;
-    const prim = node.type === 'mesh' ? meshPrimitive(node, meshInfos[node.meshId]) : (PRIMITIVES[node.type] || PRIMITIVES.sphere);
+    const prim = node.type === 'mesh' ? meshPrimitive(node, meshInfos[node.meshId], meshMode) : (PRIMITIVES[node.type] || PRIMITIVES.sphere);
     const lines = [];
 
     lines.push(`    // --- [SDF #${n}: ${node.name} (${prim.iqName})] ---`);
@@ -898,7 +1114,9 @@ float ${fn}(vec3 p)
     const c1 = hexToVec3(cc.color1 || '#ff3366');
     const c2 = hexToVec3(cc.color2 || '#00ffff');
 
-    if (cc.mode === 'indexWave') {
+    if (node.type === 'mesh' && coloredMeshIds && coloredMeshIds.has(node.meshId)) {
+      lines.push(`    vec3 ${colVar} = meshCol_${node.meshId}; // colores del archivo`);
+    } else if (cc.mode === 'indexWave') {
       const ax = cc.waveIndexAxis || 'x';
       const idxRef = hasIndexVars
         ? (ax === 'x' ? idxX : (ax === 'y' ? idxY : idxZ))
@@ -978,12 +1196,35 @@ float ${fn}(vec3 p)
     if (meshReps.includes('exact') || triIds.some(id => usesClusters(meshInfos[id]))) funcBlocks.push(MESH_EXACT_HELPER);
     // Red, triángulos o exacta: normal() en bucle para que de() aparezca una sola vez (compila mucho más rápido)
     const triangleMeshes = meshReps.includes('triangles') || meshReps.includes('neural') || meshReps.includes('exact');
+    // Sombreado suave (plano congelado en normal()): vista exacta o clusters, y la malla en UN solo
+    // nodo (lo anotado es uno por malla; con dos nodos se pisarían). Si no, normal plana como antes.
+    const smoothCosById = {};
+    const coloredMeshIds = new Set();
+    usedMeshIds.forEach((id, i) => {
+      const info = meshInfos[id];
+      const shading = info && info.shading;
+      const exactRep = meshReps[i] === 'exact' || (meshReps[i] === 'triangles' && usesClusters(info));
+      const nodesUsing = enabledNodes.filter(n => n.type === 'mesh' && n.meshId === id).length;
+      if (exactRep && nodesUsing === 1 && shading in SMOOTH_COS) smoothCosById[id] = SMOOTH_COS[shading];
+      // Colores del archivo: mismas condiciones (lo anotado también es uno por malla) y datos con color
+      const hasColorData = meshReps[i] === 'exact' ? !!(info.exact && info.exact.hasColors) : !!(info && info.clusterMesh && info.clusterMesh.vertexColors);
+      if (exactRep && nodesUsing === 1 && info.colorMode === 'file' && hasColorData) coloredMeshIds.add(id);
+    });
+    // Las mallas con color también usan el bucle de normal() con anotación (vuelta 0) y su helper
+    const smoothMeshes = Object.keys(smoothCosById).length > 0 || coloredMeshIds.size > 0;
+    if (smoothMeshes) funcBlocks.push(MESH_SMOOTH_HELPER);
+    if (meshMode !== 'export' && [...coloredMeshIds].some(id => meshInfos[id].texture && meshInfos[id].exact && meshInfos[id].exact.uvBase)) {
+      funcBlocks.push('// Tamaño de un píxel en el mundo en el punto que se sombrea (lo anota march(); mipmap de las texturas)\nfloat meshPix = 0.0;');
+    }
     usedMeshIds.forEach(meshId => {
-      const { uniform, glsl } = generateMeshFunction(meshId, meshInfos[meshId], meshMode);
+      const smoothCos = meshId in smoothCosById ? smoothCosById[meshId] : null;
+      const { uniform, glsl } = generateMeshFunction(meshId, meshInfos[meshId], meshMode, smoothCos, coloredMeshIds.has(meshId));
       if (uniform) meshUniforms.push(uniform);
       funcBlocks.push(glsl);
     });
     const meshUniformBlock = meshUniforms.length ? '\n' + meshUniforms.join('\n') : '';
+    // Mallas con textura: march() anota el tamaño de un píxel en el punto de impacto (para el mipmap)
+    const texturedMeshes = meshUniforms.some(u => u.includes('uMeshTex_'));
 
     // Standard combination & rotation functions from user's base template (always emitted,
     // unless a primitive already pulled them in above)
@@ -1023,7 +1264,7 @@ float ${fn}(vec3 p)
       deLines.push(`    objcol = vec3(0.2);`);
     } else {
       enabledNodes.forEach((node, idx) => {
-        const compiled = generateNodeCode(node, idx, meshInfos);
+        const compiled = generateNodeCode(node, idx, meshInfos, meshMode, coloredMeshIds);
         deLines.push(...compiled.lines);
 
         const dVar = compiled.dVar;
@@ -1098,7 +1339,13 @@ float ${fn}(vec3 p)
       });
     }
 
-    const stepFactor = Number(g.stepFactor) || 1.0;
+    // Escena de solo mallas con distancia exacta: el paso completo (1.0) es seguro y el factor
+    // del usuario solo agregaría pasos (y huecos en la silueta cuando se acaban: medido en chef_hat,
+    // 5 huecos con 0.6 y ninguno con 1.0, con 40 % menos pasos).
+    const userStep = Number(g.stepFactor) || 1.0;
+    const exactMeshScene = userStep < 1.0 && isExactMeshScene(enabledNodes, meshInfos, meshMode, gd);
+    const stepFactor = exactMeshScene ? 1.0 : userStep;
+    if (exactMeshScene) deLines.push(`    // Factor de paso 1.0 (no ${fmt(userStep)}): la escena es solo mallas con distancia exacta`);
     const returnExpr = stepFactor === 1.0 ? `d` : `d * ${fmt(stepFactor)}`;
     deLines.push(`    return ${returnExpr};`);
 
@@ -1109,6 +1356,7 @@ float ${fn}(vec3 p)
     const amb = fmt(g.ambient ?? 0.1);
     const specPow = fmt(g.specPower ?? 20.0);
     const specInt = fmt(g.specIntensity ?? 0.7);
+    const srgb = !!g.srgbOutput; // iluminación en lineal y salida sRGB (por defecto no: shader idéntico al de antes)
     const bgCol = hexToVec3(g.bgColor || '#000000');
 
     let bgBranch = `        col = ${bgCol};`;
@@ -1123,7 +1371,11 @@ float ${fn}(vec3 p)
     const camPosStr = `vec3(${fmt(cam.pos.x)}, ${fmt(cam.pos.y)}, ${fmt(cam.pos.z)})`;
     const yaw = Number(cam.yaw) || 0;
     const pitch = Number(cam.pitch) || 0;
-    const fov = fmt(Number(cam.fov) || 1.0);
+    // options.cameraUniforms (solo la vista del editor): la cámara va en uniforms (uCamPos, uCamRot =
+    // (yaw, pitch), uCamFov) y moverla no recompila. El código que se muestra, copia y exporta la lleva
+    // como literales, así se puede pegar en otros editores.
+    const camUniforms = !!options.cameraUniforms;
+    const fov = camUniforms ? 'uCamFov' : fmt(Number(cam.fov) || 1.0);
 
     const camRotLines = [];
     if (Math.abs(pitch) > 0.0001) {
@@ -1132,7 +1384,9 @@ float ${fn}(vec3 p)
     if (Math.abs(yaw) > 0.0001) {
       camRotLines.push(`    dir.xz *= rotate2d(${fmt(yaw)});`);
     }
-    const camRotBlock = camRotLines.length > 0 ? '\n' + camRotLines.join('\n') : '';
+    const camRotBlock = camUniforms
+      ? '\n    dir.yz *= rotate2d(uCamRot.y);\n    dir.xz *= rotate2d(uCamRot.x);'
+      : camRotLines.length > 0 ? '\n' + camRotLines.join('\n') : '';
 
     // GLSL ES 3.00 solo si hace falta (sampler3D/texelFetch de una malla lista). Si no, GLSL ES 1.00
     // como siempre: así el código pegado en editores WebGL1 (que anteponen su propio encabezado) sigue andando.
@@ -1157,6 +1411,15 @@ precision mediump float;
 #endif`;
     const fragOut = glsl300 ? 'fragColor' : 'gl_FragColor';
 
+    // "GLSL completo": sin las funciones y uniforms de la plantilla que la escena no usa (sin pérdida).
+    // En el editor se emiten siempre, para que "Editar Manual" las tenga a mano.
+    if (meshMode === 'export') {
+      const FUNCS = '\u0000FUNCS\u0000';
+      return pruneUnusedGLSL(buildShader(FUNCS), funcBlocks, FUNCS);
+    }
+    return buildShader(funcBlocks.join('\n\n'));
+
+    function buildShader(funcsText) {
     return `${header}
 
 uniform float time;
@@ -1173,10 +1436,15 @@ float det = ${fmt(g.det || 0.001)};
 float maxdist = ${fmt(g.maxdist || 100.0)};
 const int maxsteps = ${Math.max(10, Math.min(500, parseInt(g.maxsteps) || 100))};
 
-vec3 objcol = vec3(0.0);
+vec3 objcol = vec3(0.0);${camUniforms ? `
+
+// Cámara del editor (uniforms: moverla no recompila el shader)
+uniform vec3 uCamPos;
+uniform vec2 uCamRot; // (yaw, pitch)
+uniform float uCamFov;` : ''}
 
 // FUNCIONES DE DISTANCIA PRIMITIVAS Y OPERADORES IQ
-${funcBlocks.join('\n\n')}
+${funcsText}
 
 // FUNCION DE ESTIMACION DE DISTANCIA
 float de(vec3 p) 
@@ -1185,7 +1453,7 @@ ${deLines.join('\n')}
 }
 
 // FUNCION NORMAL
-${triangleMeshes ? NORMAL_LOOP : `vec3 normal(vec3 p) 
+${smoothMeshes ? NORMAL_LOOP_SMOOTH : triangleMeshes ? NORMAL_LOOP : `vec3 normal(vec3 p) 
 {   
     vec2 d = vec2(0.0, det);
     return normalize(vec3(de(p + d.yxx), de(p + d.xyx), de(p + d.xxy)) - de(p));
@@ -1194,13 +1462,15 @@ ${triangleMeshes ? NORMAL_LOOP : `vec3 normal(vec3 p)
 // FUNCION SHADE
 vec3 shade(vec3 p, vec3 dir) {
     vec3 lightdir = normalize(vec3(${lx}, ${ly}, ${lz})); 
-    vec3 col = objcol;
-    vec3 n = normal(p);
+${coloredMeshIds.size ? `    vec3 n = normal(p); // primero: anota el color de las mallas con colores del archivo
+    vec3 col = ${srgb ? 'pow(objcol, vec3(2.2)); // color elegido (sRGB) -> lineal' : 'objcol;'}` : `    vec3 col = ${srgb ? 'pow(objcol, vec3(2.2)); // color elegido (sRGB) -> lineal' : 'objcol;'}
+    vec3 n = normal(p);`}
     float diff = max(0.0, dot(lightdir, n));
     vec3 refl = reflect(dir, n);
     float spec = pow(max(0.0, dot(lightdir, refl)), ${specPow});
     float amb = ${amb};
-    return col*(amb + diff) + spec * ${specInt};
+    ${srgb ? `vec3 lit = col*(amb + diff) + spec * ${specInt};
+    return pow(max(lit, 0.0), vec3(1.0 / 2.2)); // lineal -> sRGB, como muestra Blender` : `return col*(amb + diff) + spec * ${specInt};`}
 }
 
 // FUNCION DE RAYMARCHING
@@ -1219,7 +1489,8 @@ vec3 march(vec3 from, vec3 dir)
 
     if (d < det)
     {
-        p -= dir * det;
+        p -= dir * det;${texturedMeshes ? `
+        meshPix = td / (resolution.y * ${fov});` : ''}
         col = shade(p, dir);
     }
     else
@@ -1234,11 +1505,61 @@ void main(void)
 {
     vec2 uv = gl_FragCoord.xy/resolution.xy - 0.5; 
     uv.x *= resolution.x / resolution.y; 
-    vec3 from = ${camPosStr};
+    vec3 from = ${camUniforms ? 'uCamPos' : camPosStr};
     vec3 dir = normalize(vec3(uv, ${fov}));${camRotBlock}
     vec3 col = march(from, dir);
     ${fragOut} = vec4(col, 1.0);
 }`;
+    }
+  }
+
+  // ¿La distancia de la escena nunca pasa de la real? Así el raymarching puede dar el paso completo.
+  // Sí, si todos los nodos son mallas con distancia exacta (vista exacta o triángulos; la grilla
+  // interpola y la red es aproximada) y nada deforma el espacio de forma no isométrica: twist, bend,
+  // displace, tamaño modulado, ondas por índice, repeticiones y simetrías quedan afuera (una pieza
+  // que pasa del borde de la celda o del plano espejo devuelve una distancia de más). Uniones,
+  // restas, smooth, round, onion, elongate, escala y rotaciones no alargan la distancia.
+  function isExactMeshScene(nodes, meshInfos, meshMode, gd) {
+    const folds = d => d.symX || d.symY || d.symZ || (d.repMode && d.repMode !== 'none');
+    if (!nodes.length || folds(gd)) return false;
+    return nodes.every(node => {
+      if (node.type !== 'mesh') return false;
+      const rep = meshRepresentation(meshInfos[node.meshId], meshMode);
+      if (rep !== 'exact' && rep !== 'triangles') return false;
+      const mod = node.modifiers || {}, dom = node.domain || {};
+      return !mod.twistEnabled && !mod.bendEnabled && !mod.displaceEnabled && !node.sizeModEnabled &&
+        !dom.indexWaveEnabled && !folds(dom);
+    });
+  }
+
+  // Quita (sin cambiar el resultado) los bloques de funciones que nadie llama y los uniforms que
+  // nadie lee. 'code' tiene 'marker' donde van los bloques; un bloque se queda si alguna de sus
+  // funciones aparece fuera de él (en el resto del shader o en otro bloque que se queda). Se repite
+  // hasta que no cambia, porque quitar un bloque puede dejar sin uso a otro (opSmoothSubtraction
+  // llama a opSmoothUnion). Control equivalente sobre cualquier .frag: tools/glsl-dead-code.js.
+  function pruneUnusedGLSL(code, blocks, marker) {
+    // Definiciones de función: empiezan en la columna 0 ('return f(' adentro de un cuerpo no cuenta)
+    const defined = b => [...b.matchAll(/^(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+(\w+)\s*\(/gm)]
+      .filter(m => !/^(?:return|else)$/.test(m[1])).map(m => m[2]);
+    const uses = (text, name) => new RegExp(`\\b${name}\\b`).test(text);
+    let kept = blocks.slice();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const b of kept) {
+        const names = defined(b);
+        if (!names.length) continue;
+        const outside = code + '\n' + kept.filter(o => o !== b).join('\n');
+        if (!names.some(n => uses(outside, n))) {
+          kept = kept.filter(o => o !== b);
+          changed = true;
+        }
+      }
+    }
+    let out = code.replace(marker, kept.join('\n\n'));
+    // Uniforms sin leer (p. ej. backbuffer): la declaración sola no aporta nada
+    out = out.replace(/^uniform\s+(?:\w+\s+)?\w+\s+(\w+);\n/gm, (line, name) =>
+      uses(out.replace(line, ''), name) ? line : '');
+    return out;
   }
 
   // Preset scenes showcasing the user's base shader + IQ's 3D SDF capabilities

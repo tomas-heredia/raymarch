@@ -12,7 +12,7 @@ const vm = require('vm');
 // Cargar el módulo ES como script (sin 'export')
 const src = fs.readFileSync(path.join(__dirname, '../js/mesh-exact-data.js'), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(src + '\nthis.buildExactData = buildExactData; this.createSignedDistance = createSignedDistance; this.buildClusteredMesh = buildClusteredMesh; this.buildSymmetricClusterMesh = buildSymmetricClusterMesh; this.foldSymmetry = foldSymmetry; this.W = MESH_DATA_WIDTH; this.STACK = MESH_STACK_SIZE;', ctx);
+vm.runInNewContext(src + '\nthis.buildExactData = buildExactData; this.createSignedDistance = createSignedDistance; this.buildClusteredMesh = buildClusteredMesh; this.buildSymmetricClusterMesh = buildSymmetricClusterMesh; this.foldSymmetry = foldSymmetry; this.exactVertTexel = exactVertTexel; this.W = MESH_DATA_WIDTH; this.STACK = MESH_STACK_SIZE;', ctx);
 
 function parseObj(text) {
   const V = [], out = [];
@@ -78,8 +78,9 @@ function exactSdf(E, p) {
     if (count > 0) {
       const start = Math.round(n0[3]);
       for (let j = 0; j < count; j++) {
-        const k = E.triBase + 9 * (start + j);
-        const a = tex(k).slice(0, 3), b = tex(k + 1).slice(0, 3), c = tex(k + 2).slice(0, 3);
+        const ti = tex(E.triBase + E.triStride * (start + j));
+        const v = i => E.vertBase + 2 * Math.round(ti[i]);
+        const a = tex(v(0)).slice(0, 3), b = tex(v(1)).slice(0, 3), c = tex(v(2)).slice(0, 3);
         const [cp, feat] = closestPtTri(p, a, b, c);
         const d = sub(p, cp), d2 = dot(d, d);
         if (d2 < best) { best = d2; bestCp = cp; bestTri = start + j; bestFeat = feat; }
@@ -91,13 +92,14 @@ function exactSdf(E, p) {
       if (dl < dr) { stack.push(R, L); } else { stack.push(L, R); }
     }
   }
-  const k = E.triBase + 9 * bestTri;
+  const k = E.triBase + E.triStride * bestTri;
+  const ti = tex(k), vi = [0, 1, 2].map(i => E.vertBase + 2 * Math.round(ti[i]));
   let n;
   if (bestFeat === 0) {
-    const a = tex(k).slice(0, 3), b = tex(k + 1).slice(0, 3), c = tex(k + 2).slice(0, 3);
+    const a = tex(vi[0]).slice(0, 3), b = tex(vi[1]).slice(0, 3), c = tex(vi[2]).slice(0, 3);
     n = cross(sub(b, a), sub(c, a));
-  } else if (bestFeat <= 3) n = tex(k + 2 + bestFeat).slice(0, 3);   // 3..5
-  else n = tex(k + 2 + bestFeat).slice(0, 3);                          // 6..8
+  } else if (bestFeat <= 3) n = tex(vi[bestFeat - 1] + 1).slice(0, 3); // pseudo-normal del vértice
+  else n = tex(k + bestFeat - 3).slice(0, 3);                           // aristas: texels 1..3
   const s = dot(sub(p, bestCp), n) >= 0 ? 1 : -1;
   return { d: s * Math.sqrt(best), visits };
 }
@@ -164,8 +166,10 @@ function clusterSdf(M, p) {
 let rng = 12345;
 const rand = () => ((rng = (rng * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 
+// file: ruta de un .obj, o { name, pos } con los triángulos ya armados
 function testFile(file, samples = 3000, flip = false) {
-  const pos = parseObj(fs.readFileSync(file, 'utf8'));
+  const pos = typeof file === 'string' ? parseObj(fs.readFileSync(file, 'utf8')) : file.pos;
+  const label = typeof file === 'string' ? path.basename(file) : file.name;
   // flip: mismo archivo con el orden de vértices invertido (normales hacia adentro)
   if (flip) for (let i = 0; i < pos.length; i += 9) for (let c = 0; c < 3; c++) { const t = pos[i + 3 + c]; pos[i + 3 + c] = pos[i + 6 + c]; pos[i + 6 + c] = t; }
   const t0 = Date.now();
@@ -203,7 +207,7 @@ function testFile(file, samples = 3000, flip = false) {
     cMaxErr = Math.max(cMaxErr, Math.abs(Math.abs(cl.d) - Math.abs(t)));
     if (Math.sign(cl.d) !== Math.sign(t) && Math.abs(t) > 1e-6 * size) cSignErr++;
   }
-  console.log(`${path.basename(file)}${flip ? ' (invertida, flipped=' + E.flipped + ')' : ''}: ${E.triCount} tris, ${E.vertexCount} vértices, ${E.nodeCount} nodos, profundidad ${E.depth}, textura ${E.width}x${E.height}, ` +
+  console.log(`${label}${flip ? ' (invertida, flipped=' + E.flipped + ')' : ''}${E.parts > 1 ? ` (${E.parts} piezas, ${E.flippedParts} dadas vuelta)` : ''}: ${E.triCount} tris, ${E.vertexCount} vértices, ${E.nodeCount} nodos, profundidad ${E.depth}, textura ${E.width}x${E.height}, ` +
     `aristas abiertas ${E.openEdges}, no-manifold ${E.nonManifoldEdges}, armado ${ms} ms`);
   console.log(`   ${samples} puntos (${nearCount} cerca de la superficie): error máx |d| ${(maxErr / size).toExponential(2)} del tamaño, ` +
     `signos distintos ${signErr}, nodos visitados en promedio ${(visitSum / samples).toFixed(1)}, módulo vs réplica GLSL ${moduleDiff.toExponential(1)}`);
@@ -217,6 +221,154 @@ const list = files.length ? files : ['samples/chef_hat.obj', 'samples/blob-organ
 let ok = true;
 for (const f of list) ok = testFile(path.resolve(f)) && ok;
 if (!files.length) ok = testFile(path.resolve('samples/chef_hat.obj'), 3000, true) && ok;
+// Varias piezas con orientaciones distintas: la L y una copia espejada en X SIN reordenar los
+// vértices (lo que deja un espejo de escala negativa si nadie lo corrige). La orientación es por
+// pieza: el volumen total da ~0 y antes el 52 % de los puntos salía con el signo mal.
+if (!files.length) {
+  const L = parseObj(fs.readFileSync(path.resolve('samples/l-shape.obj'), 'utf8'));
+  const both = new Float32Array(2 * L.length);
+  both.set(L);
+  for (let i = 0; i < L.length; i += 3) { both[L.length + i] = -L[i] - 0.5; both[L.length + i + 1] = L[i + 1]; both[L.length + i + 2] = L[i + 2]; }
+  ok = testFile({ name: 'l-shape + espejo sin reordenar', pos: both }) && ok;
+}
+// ---------- normales del archivo (sombreado "Del archivo") ----------
+// Con cornerNormals la distancia y el signo tienen que ser IDÉNTICOS (solo cambia el sombreado), cada
+// esquina tiene que llevar su normal del archivo (texels 9..11, aunque el BVH reordene) y el cluster
+// partido por normal tiene que dar la misma distancia.
+function parseObjWithNormals(text) {
+  const V = [], VN = [], pos = [], nrm = [];
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim().split(/\s+/);
+    if (s[0] === 'v') V.push(s.slice(1, 4).map(Number));
+    else if (s[0] === 'vn') VN.push(s.slice(1, 4).map(Number));
+    else if (s[0] === 'f') {
+      const c = s.slice(1).map(x => x.split('/').map(n => parseInt(n, 10) - 1));
+      for (let k = 1; k + 1 < c.length; k++) for (const q of [c[0], c[k], c[k + 1]]) { pos.push(...V[q[0]]); nrm.push(...(VN[q[2]] || [0, 0, 0])); }
+    }
+  }
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm) };
+}
+function testFileNormals(file) {
+  const { pos, nrm } = parseObjWithNormals(fs.readFileSync(file, 'utf8'));
+  const E0 = ctx.buildExactData(pos), E1 = ctx.buildExactData(pos, undefined, { cornerNormals: nrm });
+  const sd0 = ctx.createSignedDistance(E0), sd1 = ctx.createSignedDistance(E1);
+  const M1 = ctx.buildClusteredMesh(pos, 16, { cornerNormals: nrm });
+  // normal del archivo de cada esquina, por posición de las 3 esquinas del triángulo
+  const want = new Map();
+  for (let t = 0; t < pos.length / 9; t++) {
+    const key = [0, 1, 2].map(c => [pos[9 * t + 3 * c], pos[9 * t + 3 * c + 1], pos[9 * t + 3 * c + 2]].map(f32).join(',')).sort().join('|');
+    want.set(key, [0, 1, 2].map(c => ({ p: [0, 1, 2].map(k => f32(pos[9 * t + 3 * c + k])).join(','), n: [0, 1, 2].map(k => nrm[9 * t + 3 * c + k]) })));
+  }
+  let badN = 0, worst = 0;
+  for (let j = 0; j < E1.triCount; j++) {
+    const k = 4 * (E1.triBase + E1.triStride * j + E1.shadeBase);
+    const ps = [0, 1, 2].map(c => [0, 1, 2].map(i => E1.data[4 * ctx.exactVertTexel(E1, j, c) + i]).join(','));
+    const w = want.get([...ps].sort().join('|'));
+    for (let c = 0; c < 3; c++) {
+      const n = [0, 1, 2].map(i => E1.data[k + 4 * c + i]);
+      const ref = w.find(e => e.p === ps[c]).n;
+      const l = Math.hypot(...ref);
+      const ang = Math.acos(Math.min(1, Math.max(-1, dot(n, ref) / l))) * 180 / Math.PI;
+      worst = Math.max(worst, ang);
+      if (ang > 0.05) badN++; // el archivo escribe las normales con 4 decimales y se renormalizan: ~0.02°
+    }
+  }
+  let diff = 0, cdiff = 0;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { mn[c] = Math.min(mn[c], pos[i + c]); mx[c] = Math.max(mx[c], pos[i + c]); }
+  for (let i = 0; i < 2000; i++) {
+    const p = [0, 1, 2].map(c => f32(mn[c] - 0.1 + rand() * (mx[c] - mn[c] + 0.2)));
+    const d = sd0(p[0], p[1], p[2]);
+    diff = Math.max(diff, Math.abs(sd1(p[0], p[1], p[2]) - d));
+    cdiff = Math.max(cdiff, Math.abs(clusterSdf(M1, p).d - d));
+  }
+  console.log(`${path.basename(file)} con normales del archivo: triStride ${E1.triStride}, esquinas con otra normal ${badN} (peor ${worst.toFixed(3)}°), ` +
+    `distancia vs sin normales ${diff.toExponential(1)}, cluster partido ${M1.vertices.length / 3} vértices (sin partir ${ctx.buildClusteredMesh(pos, 16).vertices.length / 3}) vs exacta ${cdiff.toExponential(1)}`);
+  return E1.shadeBase > 0 && badN === 0 && diff === 0 && cdiff < 1e-5 && M1.shadeNormals && M1.shadeNormals.length === M1.vertices.length;
+}
+if (!files.length) ok = testFileNormals(path.resolve('samples/chef_hat.obj')) && ok;
+
+// ---------- colores del archivo ----------
+// Color por esquina = función de la posición (así se puede verificar después del reordenamiento y de
+// darse vuelta): en buildExactData va en el .w de los texels (rojo 0..2, verde 3..5, azul 6..8), la
+// distancia no cambia, el cluster con colores parte vértices y la simetría mide si los colores la respetan.
+function testColors(name, pos, colorOf) {
+  const col = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) col.set(colorOf(pos[i], pos[i + 1], pos[i + 2]), i);
+  const E0 = ctx.buildExactData(pos), E1 = ctx.buildExactData(pos, undefined, { cornerColors: col });
+  let bad = 0;
+  for (let j = 0; j < E1.triCount; j++) {
+    const k = 4 * (E1.triBase + E1.triStride * j + E1.colorBase);
+    for (let c = 0; c < 3; c++) {
+      const p = [0, 1, 2].map(i => E1.data[4 * ctx.exactVertTexel(E1, j, c) + i]);
+      const got = [0, 1, 2].map(i => E1.data[k + 4 * c + i]);
+      const want = colorOf(...p).map(f32);
+      if (got.some((g, i) => Math.abs(g - want[i]) > 1e-6)) bad++;
+    }
+  }
+  const sd0 = ctx.createSignedDistance(E0), sd1 = ctx.createSignedDistance(E1);
+  let diff = 0;
+  for (let i = 0; i < 1000; i++) {
+    const p = [0, 1, 2].map(() => f32((rand() - 0.5) * 4));
+    diff = Math.max(diff, Math.abs(sd1(...p) - sd0(...p)));
+  }
+  const M = ctx.buildClusteredMesh(pos, 16, { cornerColors: col });
+  let vbad = 0;
+  for (let v = 0; v < M.vertices.length / 3; v++) {
+    const want = colorOf(M.vertices[3 * v], M.vertices[3 * v + 1], M.vertices[3 * v + 2]).map(f32);
+    if (want.some((w, i) => Math.abs(M.vertexColors[3 * v + i] - w) > 1e-6)) vbad++;
+  }
+  const sym = ctx.buildSymmetricClusterMesh(pos, 16, { cornerColors: col });
+  const se = sym ? sym.symmetry.colorErr : null;
+  console.log(`${name} con colores: esquinas con otro color ${bad}, vértices del cluster con otro color ${vbad} (${M.vertices.length / 3} vértices), ` +
+    `distancia vs sin colores ${diff.toExponential(1)}, error de color de la simetría ${se === null ? '-' : se.toFixed(4)}`);
+  return { ok: bad === 0 && vbad === 0 && diff === 0 && !!M.vertexColors, symColorErr: se };
+}
+// ---------- textura: UV por esquina, capa y densidad (2 texels desde uvBase) ----------
+// UV = función de la posición (planar) para verificar después del reordenamiento y de darse vuelta;
+// capa = 1 en la mitad x > 0, -1 en el resto; densidad = UV por unidad (planar 1:1 con escala s -> s).
+function testUVs(name, pos, withNormals) {
+  const s = 0.5, uvOf = (x, y) => [s * x, s * y];
+  const uvs = new Float32Array(pos.length / 9 * 6), layers = new Int16Array(pos.length / 9);
+  for (let t = 0; t < pos.length / 9; t++) {
+    for (let c = 0; c < 3; c++) uvs.set(uvOf(pos[9 * t + 3 * c], pos[9 * t + 3 * c + 1]), 6 * t + 2 * c);
+    layers[t] = pos[9 * t] > 0 ? 1 : -1;
+  }
+  const nrm = withNormals ? new Float32Array(pos.length).fill(0) : null;
+  const E = ctx.buildExactData(pos, undefined, { cornerUVs: uvs, triLayers: layers, cornerNormals: nrm });
+  let bad = 0, badDensity = 0;
+  for (let j = 0; j < E.triCount; j++) {
+    const k = 4 * (E.triBase + E.triStride * j);
+    const P = [0, 1, 2].map(c => [0, 1, 2].map(i => E.data[4 * ctx.exactVertTexel(E, j, c) + i]));
+    const t0 = [0, 1, 2, 3].map(i => E.data[k + 4 * E.uvBase + i]), t1 = [0, 1, 2, 3].map(i => E.data[k + 4 * (E.uvBase + 1) + i]);
+    const got = [[t0[0], t0[1]], [t0[2], t0[3]], [t1[0], t1[1]]];
+    for (let c = 0; c < 3; c++) { const w = uvOf(P[c][0], P[c][1]).map(f32); if (Math.abs(got[c][0] - w[0]) > 1e-6 || Math.abs(got[c][1] - w[1]) > 1e-6) bad++; }
+    if (t1[2] !== (P[0][0] > 0 ? 1 : -1)) bad++;
+    // densidad planar: sqrt(área UV / área) = s · sqrt(|cos| de la normal con Z); en caras paralelas a XY es s
+    const n = cross(sub(P[1], P[0]), sub(P[2], P[0])), cz = Math.abs(n[2]) / Math.hypot(...n);
+    if (Math.abs(t1[3] - s * Math.sqrt(cz)) > 1e-5) badDensity++;
+  }
+  console.log(`${name} con UV${withNormals ? ' + normales' : ''}: triStride ${E.triStride}, uvBase ${E.uvBase}, esquinas/capas mal ${bad}, densidad mal ${badDensity}`);
+  return bad === 0 && badDensity === 0 && E.uvBase === (withNormals ? 7 : 4) && E.triStride === E.uvBase + 2;
+}
+if (!files.length) {
+  const L = parseObj(fs.readFileSync(path.resolve('samples/l-shape.obj'), 'utf8'));
+  ok = testUVs('l-shape.obj', L, false) && ok;
+  // con el orden invertido (se da vuelta: las UV tienen que seguir a sus esquinas) y normales del archivo
+  const Lrev = new Float32Array(L.length);
+  for (let t = 0; t < L.length; t += 9) { Lrev.set(L.subarray(t, t + 3), t); Lrev.set(L.subarray(t + 6, t + 9), t + 3); Lrev.set(L.subarray(t + 3, t + 6), t + 6); }
+  ok = testUVs('l-shape.obj invertida', Lrev, true) && ok;
+}
+
+if (!files.length) {
+  const torus = parseObj(fs.readFileSync(path.resolve('samples/torus-lowpoly.obj'), 'utf8'));
+  // Simétrico (depende de la altura y del radio): la simetría del toro tiene que dar error de color 0
+  const a = testColors('torus-lowpoly.obj (colores simétricos)', torus, (x, y, z) => [0.5 + y, Math.hypot(x, z) / 2, 0.25]);
+  // Asimétrico (depende de x): la simetría tiene que detectarlo
+  const b = testColors('torus-lowpoly.obj (colores asimétricos)', torus, (x, y, z) => [x > 0.5 ? 1 : 0, 0.5, 0.5]);
+  ok = a.ok && b.ok && a.symColorErr !== null && a.symColorErr < 1e-4 && b.symColorErr > 0.5 && ok;
+}
+
 // ---------- simetría: plegar + cuña (réplica del GLSL) contra fuerza bruta de la malla completa ----------
 // En mallas simétricas de verdad debe dar lo mismo; en chef_hat (casi simétrico) solo se informa el error.
 function testSymmetry(file, mustBeExact) {
@@ -241,7 +393,54 @@ function testSymmetry(file, mustBeExact) {
     `error máx ${(maxErr / size).toExponential(2)} del tamaño (módulo: ${(S.maxErr / size).toExponential(2)}), signos distintos ${signErr}`);
   return !mustBeExact || (maxErr / size < 1e-5 && signErr === 0);
 }
+// ---------- textura más ancha (mallas que no entran con 1024 de ancho) ----------
+// Con un límite de GPU chico el ancho se duplica hasta que el alto entra; el orden lineal de los texels
+// no cambia (el GLSL lee ivec2(k & (ancho - 1), k >> log2(ancho))), así que los datos tienen que ser
+// los mismos que con 1024 de ancho. Sin lugar ni con el ancho máximo: fits = false.
+function testWideTexture(file) {
+  // 96 copias separadas de la malla: > 2 M texels, no entran en 1024 × 2048
+  const one = parseObj(fs.readFileSync(file, 'utf8'));
+  const pos = new Float32Array(one.length * 96);
+  for (let c = 0; c < 96; c++) for (let i = 0; i < one.length; i++) pos[c * one.length + i] = one[i] + (i % 3 === 0 ? 3 * c : 0);
+  const A = ctx.buildExactData(pos);
+  const max = 2048; // con 1024 de ancho no entra en 2048 de alto: tiene que crecer
+  const B = ctx.buildExactData(pos, undefined, { maxTextureSize: max });
+  // el ancho mínimo (potencia de 2) que deja el alto dentro del límite
+  let same = B.fits && B.width === 1 << B.widthLog2 && B.height <= max && B.width > A.width && (B.width / 2) * max < A.texels;
+  for (let i = 0; same && i < 4 * A.texels; i++) if (A.data[i] !== B.data[i]) same = false;
+  const C = ctx.buildExactData(pos, undefined, { maxTextureSize: 16 });
+  console.log(`${path.basename(file)} textura ancha: ${A.width}x${A.height} -> ${B.width}x${B.height} con máximo ${max}, mismos datos: ${same}; con máximo 16 fits = ${C.fits}`);
+  return same && !C.fits;
+}
+// ---------- cerrar agujeros ----------
+// caja-abierta.obj: caja 3 × 1,5 × 3 sin el anillo de arriba (agujero con una isla adentro) y sin el centro
+// de abajo. Con closeHoles tiene que quedar cerrada y dar la distancia de la caja analítica; sin
+// closeHoles el signo falla. También el "GLSL completo" (clusters) con los agujeros rellenos.
+function testHoles(file) {
+  const pos = parseObj(fs.readFileSync(file, 'utf8'));
+  const box = p => {
+    const q = [0, 1, 2].map(c => Math.abs(p[c] - [1.5, 0.75, 1.5][c]) - [1.5, 0.75, 1.5][c]);
+    return Math.hypot(...q.map(x => Math.max(x, 0))) + Math.min(Math.max(...q), 0);
+  };
+  const E0 = ctx.buildExactData(pos), E1 = ctx.buildExactData(pos, undefined, { closeHoles: true });
+  const M = ctx.buildClusteredMesh(pos, 16, { closeHoles: true });
+  let err = 0, signs = 0, signs0 = 0, cerr = 0;
+  for (let i = 0; i < 3000; i++) {
+    const p = [0, 1, 2].map(c => f32(-0.5 + rand() * [4, 2.5, 4][c]));
+    const t = box(p), d = exactSdf(E1, p).d, d0 = exactSdf(E0, p).d;
+    err = Math.max(err, Math.abs(d - t));
+    if (Math.abs(t) > 1e-6 && Math.sign(d) !== Math.sign(t)) signs++;
+    if (Math.abs(t) > 1e-6 && Math.sign(d0) !== Math.sign(t)) signs0++;
+    cerr = Math.max(cerr, Math.abs(clusterSdf(M, p).d - t));
+  }
+  const H = E1.holes;
+  console.log(`${path.basename(file)} cerrar agujeros: ${H.filled} bucles (${H.triangles} triángulos, quedan ${H.left}), aristas abiertas ${E0.openEdges} -> ${E1.openEdges}, ` +
+    `error máx ${err.toExponential(1)}, signos distintos ${signs} (sin cerrar: ${signs0}), clusters ${cerr.toExponential(1)}`);
+  return H.filled === 3 && H.left === 0 && E1.openEdges === 0 && E1.nonManifoldEdges === 0 && err < 1e-5 && signs === 0 && signs0 > 0 && cerr < 1e-5 && M.openEdges === 0;
+}
 if (!files.length) {
+  ok = testHoles(path.resolve('samples/caja-abierta.obj')) && ok;
+  ok = testWideTexture(path.resolve('samples/blob-organic.obj')) && ok;
   ok = testSymmetry(path.resolve('samples/torus-lowpoly.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/l-shape.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/chef_hat.obj'), false) && ok;
