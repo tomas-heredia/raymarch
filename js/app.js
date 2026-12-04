@@ -344,7 +344,7 @@ window.SDFApp = (function () {
     if (!meshImportModulePromise) {
       meshImportModulePromise = import(new URL('js/mesh-import.js', document.baseURI).href).catch(err => {
         meshImportModulePromise = null; // permitir reintentar
-        throw new Error(`No se pudo cargar three.js desde el CDN (¿sin conexión?): ${err.message}`);
+        throw new Error(`No se pudo cargar three.js (js/vendor/three): ${err.message}`);
       });
     }
     return meshImportModulePromise;
@@ -629,6 +629,8 @@ window.SDFApp = (function () {
           widthLog2: s.exact.widthLog2 || 10,
           hasColors: !!s.exact.hasColors,
           uvBase: s.exact.uvBase || 0,
+          pieceBase: s.exact.pieceBase || 0,
+          pieceCount: s.exact.pieceCount || 0,
           triCount: s.exact.triCount
         } : null,
         neural: m.neural.status === 'ready' ? m.neural : null,
@@ -1856,6 +1858,8 @@ window.SDFApp = (function () {
             v => MeshStore.setCloseHoles(mesh.id, v)));
           if (H && H.filled) sdfRows.push(buildInfoRow('Agujeros cerrados', `${formatCount(H.filled)} con ${formatCount(H.triangles)} triángulos`));
         }
+        // Piezas cerradas que se atraviesan: se tratan como unión (adentro de cualquiera = adentro)
+        if (ex.pieceCount) sdfRows.push(buildInfoRow('Piezas que se cruzan', `${formatCount(ex.pieceCount)} de ${formatCount(ex.parts)} (se toman como unión)`));
         if (ex.openEdges || ex.nonManifoldEdges) {
           const warn = document.createElement('div');
           warn.className = 'mesh-warning';

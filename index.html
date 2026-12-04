@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>IQ-SDF SUPREME ENGINE — 3D Raymarching & Domain Subdivision Editor</title>
   <link rel="stylesheet" href="styles.css" />
-  <!-- three.js (solo loaders de mallas). Se descarga recién al importar el primer archivo. -->
+  <!-- three.js 0.187.0 (solo loaders de mallas), copia local en js/vendor/three: funciona sin internet. Se carga recién al importar el primer archivo. -->
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      "three": "./js/vendor/three/build/three.module.js",
+      "three/addons/": "./js/vendor/three/examples/jsm/"
     }
   }
   </script>
