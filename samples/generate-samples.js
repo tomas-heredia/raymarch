@@ -516,3 +516,50 @@ console.log(`OK: ${bv.length} vértices, ${it.length} triángulos -> blob-organi
     V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
   console.log(`OK: piezas cruzadas, ${F.length} triángulos -> piezas-cruzadas.obj`);
 }
+
+// --- Instancias (Y arriba): una pieza repetida 8 veces + una base única ---------------------------
+// Prueba las instancias del "GLSL completo": la pieza (huevo asimétrico, 288 triángulos) va una sola
+// vez y cada copia se dibuja con su rotación y traslación. 2316 triángulos en total (pasa el límite
+// de 2048 exactos), 300 distintos. Las copias 7 y 8 se cruzan entre sí (prueba la unión).
+{
+  const V = [], F = [];
+  const nu = 16, nv = 10;
+  const egg = [];
+  egg.push([0, 0.7, 0]);
+  for (let j = 1; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const th = Math.PI * j / nv, ph = 2 * Math.PI * i / nu;
+    const r = 0.45 * Math.sin(th) * (1 + 0.25 * Math.cos(ph));      // asimétrico en X
+    egg.push([r * Math.cos(ph), 0.7 * Math.cos(th) + 0.1 * Math.sin(th) ** 2, -r * Math.sin(ph)]);
+  }
+  egg.push([0, -0.7, 0]);
+  const ring = (j, i) => 1 + (j - 1) * nu + (i % nu);
+  const eggF = [];
+  for (let i = 0; i < nu; i++) {
+    eggF.push([0, ring(1, i), ring(1, i + 1)]);
+    for (let j = 1; j < nv - 1; j++) eggF.push([ring(j, i), ring(j + 1, i), ring(j + 1, i + 1)], [ring(j, i), ring(j + 1, i + 1), ring(j, i + 1)]);
+    eggF.push([ring(nv - 1, i), egg.length - 1, ring(nv - 1, i + 1)]);
+  }
+  const rot = (ax, ay, az) => {
+    const [cx, sx, cy, sy, cz, sz] = [Math.cos(ax), Math.sin(ax), Math.cos(ay), Math.sin(ay), Math.cos(az), Math.sin(az)];
+    return v => { let [x, y, z] = v; [y, z] = [cy * 0 + cx * y - sx * z, sx * y + cx * z]; [x, z] = [cy * x + sy * z, -sy * x + cy * z]; [x, y] = [cz * x - sz * y, sz * x + cz * y]; return [x, y, z]; };
+  };
+  const place = (R, t) => {
+    const b = V.length + 1;
+    egg.forEach(v => V.push(R(v).map((c, k) => +(c + t[k]).toFixed(6))));
+    eggF.forEach(f => F.push(f.map(i => b + i)));
+  };
+  for (let k = 0; k < 6; k++) {
+    const a = 2 * Math.PI * k / 6;
+    place(rot(0.3 * k, a, 0.2 + 0.1 * k), [2 * Math.cos(a), 0, 2 * Math.sin(a)]);
+  }
+  place(rot(0.4, 0.1, 1.2), [0, 1.2, 0]);
+  place(rot(-0.5, 0.9, 0.3), [0.35, 1.5, 0.2]);   // cruza a la anterior
+  // base única: caja 5 x 0.3 x 5
+  const b = V.length + 1;
+  for (let i = 0; i < 8; i++) V.push([i & 1 ? 2.5 : -2.5, i & 2 ? -0.6 : -0.9, i & 4 ? 2.5 : -2.5]);
+  [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    .forEach(([a, c, d, e]) => F.push([b + a, b + c, b + d], [b + a, b + d, b + e]));
+  fs.writeFileSync(out('instancias.obj'), '# Una pieza repetida 8 veces (rotada) + una base: prueba las instancias del GLSL completo\n' +
+    V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
+  console.log(`OK: instancias, ${F.length} triángulos -> instancias.obj`);
+}

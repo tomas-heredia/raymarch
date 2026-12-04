@@ -1,0 +1,18 @@
+{
+  "mesh-piezas_cruzadas_obj-export-clusters": {
+    "sha256": "5dd530770a0a21386695f1a25924de41770ff4e00cca2f9111619ee19ec17342",
+    "bytes": 115139
+  },
+  "mesh-piezas_cruzadas_obj-export-clusters-suave": {
+    "sha256": "06e0302d7db94a76a01108f2700ae7b09f5dd7747cdd1c0292fdd1597bd2c38c",
+    "bytes": 118219
+  },
+  "mesh-chef_hat_obj-export-clusters": {
+    "sha256": "d87309aa13cef65e11a950d358d13699debdca920445db6d02ee710e6072745f",
+    "bytes": 170229
+  },
+  "mesh-chef_hat_obj-export-clusters-suave": {
+    "sha256": "19fd80b6a63a061c258abcf74d1139e1e7b1d22664a54221f55274f4a95b3098",
+    "bytes": 173206
+  }
+}

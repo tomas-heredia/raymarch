@@ -659,33 +659,43 @@ export function exactVertTexel(E, j, c) {
  * Variantes de buildClusteredMesh con los datos del archivo, para el "GLSL completo": clave 'n' (normales
  * del archivo), 'c' (colores) y 'nc' (ambos), solo las que se pueden armar. Cada una parte más vértices
  * (una posición con otra normal o color es otro vértice); la distancia es la misma que sin ellas.
+ * Con textura (texture: { cornerUVs, triLayers, baseColors }): 't' y 'nt', con el color base (sin la
+ * textura) y la UV + capa por vértice, para muestrear la textura reducida dentro del GLSL.
  */
-export function buildClusterVariants(positions, clusterSize = 16, { cornerNormals = null, cornerColors = null, ...opts } = {}) {
+export function buildClusterVariants(positions, clusterSize = 16, { cornerNormals = null, cornerColors = null, texture = null, ...opts } = {}) {
   const out = {};
   if (cornerNormals) out.n = buildClusteredMesh(positions, clusterSize, { ...opts, cornerNormals });
   if (cornerColors) out.c = buildClusteredMesh(positions, clusterSize, { ...opts, cornerColors });
   if (cornerNormals && cornerColors) out.nc = buildClusteredMesh(positions, clusterSize, { ...opts, cornerNormals, cornerColors });
+  if (texture) {
+    const t = { ...opts, cornerColors: texture.baseColors, cornerUVs: texture.cornerUVs, triLayers: texture.triLayers };
+    out.t = buildClusteredMesh(positions, clusterSize, t);
+    if (cornerNormals) out.nt = buildClusteredMesh(positions, clusterSize, { ...t, cornerNormals });
+  }
   return out;
 }
 
 /** Clave de buildClusterVariants según lo que pide la malla (o '' = la versión sin datos del archivo). */
-export function clusterVariantKey(fileNormals, fileColors) {
-  return (fileNormals ? 'n' : '') + (fileColors ? 'c' : '');
+export function clusterVariantKey(fileNormals, fileColors, texture = false) {
+  return (fileNormals ? 'n' : '') + (texture ? 't' : fileColors ? 'c' : '');
 }
 
-export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientation = false, vertexNormals = null, cornerNormals = null, cornerColors = null, closeHoles = false } = {}) {
-  const E = buildExactData(positions, clusterSize, { orient: !keepOrientation, cornerNormals, cornerColors, closeHoles });
-  const S = E.triStride, withShade = E.shadeBase > 0, withColor = E.hasColors;
+export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientation = false, vertexNormals = null, cornerNormals = null, cornerColors = null, cornerUVs = null, triLayers = null, closeHoles = false } = {}) {
+  const E = buildExactData(positions, clusterSize, { orient: !keepOrientation, cornerNormals, cornerColors, cornerUVs, triLayers, closeHoles });
+  const S = E.triStride, withShade = E.shadeBase > 0, withColor = E.hasColors, withUV = E.uvBase > 0;
   const D = E.data;
   // Vértices únicos en el orden en que aparecen en los triángulos ya ordenados
-  const map = new Map(), verts = [], normals = [], shade = [], cols = [], tris = new Int32Array(3 * E.triCount);
+  const map = new Map(), verts = [], normals = [], shade = [], cols = [], uvl = [], tris = new Int32Array(3 * E.triCount);
   for (let j = 0; j < E.triCount; j++) {
     const o = 4 * (E.triBase + S * j);
     for (let c = 0; c < 3; c++) {
       const op = 4 * exactVertTexel(E, j, c), on = op + 4, os = o + 4 * (E.shadeBase + c), oc = o + 4 * (E.colorBase + c);
       const pkey = D[op] + ',' + D[op + 1] + ',' + D[op + 2];
       const col = withColor ? [D[oc], D[oc + 1], D[oc + 2]] : null;
-      const key = (withShade ? pkey + '|' + D[os] + ',' + D[os + 1] + ',' + D[os + 2] : pkey) + (col ? '#' + col.join(',') : '');
+      // UV de la esquina y capa del triángulo (-1 = sin textura); los texels de uvBase: (uA, vA, uB, vB), (uC, vC, capa, densidad)
+      const ou = o + 4 * E.uvBase;
+      const uv = withUV ? [D[ou + 2 * c], D[ou + 2 * c + 1], D[ou + 6]] : null;
+      const key = (withShade ? pkey + '|' + D[os] + ',' + D[os + 1] + ',' + D[os + 2] : pkey) + (col ? '#' + col.join(',') : '') + (uv ? '@' + uv.join(',') : '');
       let i = map.get(key);
       if (i === undefined) {
         i = verts.length / 3;
@@ -694,6 +704,7 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
         normals.push(...(vertexNormals ? vertexNormals.get(pkey) : [D[on], D[on + 1], D[on + 2]]));
         if (withShade) shade.push(D[os], D[os + 1], D[os + 2]);
         if (col) cols.push(...col);
+        if (uv) uvl.push(...uv);
       }
       tris[3 * j + c] = i;
     }
@@ -754,6 +765,7 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
     vertexNormals: new Float32Array(normals),
     shadeNormals: withShade ? new Float32Array(shade) : null,
     vertexColors: withColor ? new Float32Array(cols) : null,
+    vertexUVs: withUV ? new Float32Array(uvl) : null, // V*3: u, v, capa (-1 = sin textura)
     triangles: tris,
     clusters: new Float32Array(clusters),
     startGrid: G,
@@ -765,6 +777,202 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
     openEdges: E.openEdges,
     nonManifoldEdges: E.nonManifoldEdges
   };
+}
+
+// ---------------------------------------------------------------------------
+// Instancias (para achicar el "GLSL completo"): piezas cerradas repetidas (duplicados de Blender,
+// modificador Array, instancias de un GLB) van UNA vez al GLSL y cada copia se dibuja llevando p al
+// marco de la pieza original. La unión es el mínimo de las distancias de cada copia: exacto afuera,
+// cota inferior adentro (1-Lipschitz), y el signo es el de la unión aunque las copias se crucen.
+// Dos piezas se corresponden si tienen la misma topología en el mismo orden (así salen las copias de
+// los modeladores); la transformación rígida (rotación + traslación, Horn) se VERIFICA vértice por
+// vértice: hasta 1e-6 del tamaño. Copias espejadas (escala negativa) no se reconocen: van como pieza propia.
+// Devuelve null si no conviene (las piezas distintas suman más del 80 % de los triángulos) o si
+// alguna pieza no es cerrada.
+// ---------------------------------------------------------------------------
+export const INSTANCE_TOL = 1e-6;
+export const INSTANCE_MIN_SAVING = 0.8;
+
+export function buildInstancedClusterMesh(positions, clusterSize = 16) {
+  // 1. Soldar vértices y separar piezas (componentes conexas), en el orden de los triángulos
+  const vertIndex = new Map(), verts = [];
+  const tri = [];
+  for (let o = 0; o + 8 < positions.length; o += 9) {
+    const id = [0, 3, 6].map(k => {
+      const key = positions[o + k] + ',' + positions[o + k + 1] + ',' + positions[o + k + 2];
+      let i = vertIndex.get(key);
+      if (i === undefined) { i = verts.length / 3; vertIndex.set(key, i); verts.push(positions[o + k], positions[o + k + 1], positions[o + k + 2]); }
+      return i;
+    });
+    if (id[0] === id[1] || id[1] === id[2] || id[0] === id[2]) continue;
+    tri.push(id);
+  }
+  const parent = new Int32Array(verts.length / 3).map((_, i) => i);
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (const [a, b, c] of tri) { parent[find(b)] = find(a); parent[find(c)] = find(a); }
+  const pieceOf = new Map(), pieces = [];
+  for (const t of tri) {
+    const r = find(t[0]);
+    let p = pieceOf.get(r);
+    if (!p) { pieceOf.set(r, p = { tris: [], local: new Map(), verts: [] }); pieces.push(p); }
+    // índices locales en orden de aparición: dos copias de un modelador quedan con el mismo orden
+    p.tris.push(t.map(v => {
+      let li = p.local.get(v);
+      if (li === undefined) { li = p.verts.length; p.local.set(v, li); p.verts.push(v); }
+      return li;
+    }));
+  }
+  if (pieces.length < 2) return null;
+  // Tamaño (tolerancia)
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < verts.length; i += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], verts[i + c]); hi[c] = Math.max(hi[c], verts[i + c]); }
+  const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const tol = INSTANCE_TOL * size;
+  // Cada pieza tiene que ser cerrada (el signo por pseudo-normal de cada prototipo lo supone)
+  for (const p of pieces) {
+    const edges = new Map();
+    for (const t of p.tris) for (let k = 0; k < 3; k++) {
+      const a = t[k], b = t[(k + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a;
+      edges.set(key, (edges.get(key) || 0) + 1);
+    }
+    for (const n of edges.values()) if (n !== 2) return null;
+  }
+  const P = (p, i) => [verts[3 * p.verts[i]], verts[3 * p.verts[i] + 1], verts[3 * p.verts[i] + 2]];
+  const sameTopology = (a, b) => a.tris.length === b.tris.length && a.verts.length === b.verts.length &&
+    a.tris.every((t, j) => t[0] === b.tris[j][0] && t[1] === b.tris[j][1] && t[2] === b.tris[j][2]);
+
+  // 2. Agrupar: cada pieza es copia de un prototipo anterior, o un prototipo nuevo
+  const protos = [];   // { piece, instances: [{ R (3x3, por filas), t, piece }] }
+  for (const p of pieces) {
+    let found = null;
+    for (const pr of protos) {
+      if (!sameTopology(pr.piece, p)) continue;
+      const T = rigidFit(pr.piece.verts.map((_, i) => P(pr.piece, i)), p.verts.map((_, i) => P(p, i)));
+      if (T && T.maxErr <= tol) { found = { proto: pr, T }; break; }
+    }
+    if (found) found.proto.instances.push({ R: found.T.R, t: found.T.t, piece: p, err: found.T.maxErr });
+    else protos.push({ piece: p, instances: [{ R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], piece: p, err: 0 }] });
+  }
+  const totalTris = tri.length;
+  const protoTris = protos.reduce((s, pr) => s + pr.piece.tris.length, 0);
+  if (protoTris > INSTANCE_MIN_SAVING * totalTris) return null;
+
+  // 3. Clusters de cada prototipo (en su propio marco = el de su primera aparición), unidos en un
+  // solo juego de datos; cada prototipo ocupa un rango de clusters
+  const allV = [], allN = [], allT = [], allC = [];
+  const protoRange = [];
+  for (const pr of protos) {
+    const pos = new Float32Array(9 * pr.piece.tris.length);
+    pr.piece.tris.forEach((t, j) => t.forEach((li, k) => pos.set(P(pr.piece, li), 9 * j + 3 * k)));
+    const M = buildClusteredMesh(pos, clusterSize);
+    const v0 = allV.length / 3, t0 = allT.length / 3, c0 = allC.length / 8;
+    allV.push(...M.vertices); allN.push(...M.vertexNormals);
+    for (const x of M.triangles) allT.push(x + v0);
+    for (let c = 0; c < M.clusters.length; c += 8) {
+      allC.push(M.clusters[c], M.clusters[c + 1], M.clusters[c + 2], M.clusters[c + 3] + t0, M.clusters[c + 4], M.clusters[c + 5], M.clusters[c + 6], M.clusters[c + 7]);
+    }
+    protoRange.push({ c0, cn: M.clusters.length / 8, box: [M.startMin, M.startMax] });
+  }
+
+  // 4. Instancias: p local = Rᵀ (p - t) (R ortogonal). Caja de cada copia en el espacio de la malla
+  const inst = [];
+  protos.forEach((pr, j) => pr.instances.forEach(I => {
+    const [mn, mx] = protoRange[j].box;
+    const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < 8; k++) {
+      const v = [k & 1 ? mx[0] : mn[0], k & 2 ? mx[1] : mn[1], k & 4 ? mx[2] : mn[2]];
+      for (let r = 0; r < 3; r++) {
+        const w = I.R[3 * r] * v[0] + I.R[3 * r + 1] * v[1] + I.R[3 * r + 2] * v[2] + I.t[r];
+        bmin[r] = Math.min(bmin[r], w); bmax[r] = Math.max(bmax[r], w);
+      }
+    }
+    inst.push({ proto: j, R: I.R, t: I.t, min: bmin, max: bmax, err: I.err });
+  }));
+  // Tabla de arranque: en cada celda de START_GRID³ del bbox, la copia más cercana a su centro (por caja)
+  const G = START_GRID;
+  const startInstance = new Int32Array(G * G * G);
+  for (let z = 0; z < G; z++) for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
+    const q = [x, y, z].map((v, c) => lo[c] + (v + 0.5) / G * (hi[c] - lo[c]));
+    let best = Infinity, bi = 0;
+    inst.forEach((I, i) => {
+      const d = [0, 1, 2].reduce((s, c) => s + Math.max(I.min[c] - q[c], 0, q[c] - I.max[c]) ** 2, 0);
+      if (d < best) { best = d; bi = i; }
+    });
+    startInstance[x + G * (y + G * z)] = bi;
+  }
+  return {
+    cluster: {
+      vertices: new Float32Array(allV), vertexNormals: new Float32Array(allN), shadeNormals: null, vertexColors: null,
+      triangles: new Int32Array(allT), clusters: new Float32Array(allC), pieces: null, clusterSlots: null,
+      startGrid: G, startMin: lo, startMax: hi, startCluster: new Int32Array(G * G * G), openEdges: 0, nonManifoldEdges: 0
+    },
+    instances: {
+      // 16 por copia: R por filas (9), t (3), primer cluster, cantidad de clusters, prototipo, 0
+      list: inst.map(I => ({ R: I.R, t: I.t, c0: protoRange[I.proto].c0, cn: protoRange[I.proto].cn, proto: I.proto, min: I.min, max: I.max })),
+      startInstance,
+      prototypes: protos.length,
+      uniqueTriangles: protoTris,
+      totalTriangles: totalTris,
+      maxErr: Math.max(...inst.map(I => I.err)),
+      size
+    }
+  };
+}
+
+// Transformación rígida B ≈ R·A + t (Horn 1987: cuaternión = autovector mayor de una 4x4 simétrica,
+// por Jacobi). Devuelve { R (por filas), t, maxErr } o null si la correspondencia no sirve.
+function rigidFit(A, B) {
+  const n = A.length;
+  if (n < 3) return null;
+  const ca = [0, 0, 0], cb = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { ca[c] += A[i][c] / n; cb[c] += B[i][c] / n; }
+  const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < n; i++) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) S[r][c] += (A[i][r] - ca[r]) * (B[i][c] - cb[c]);
+  const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+  const N = [
+    [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+    [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+    [zx - xz, xy + yx, -xx + yy - zz, yz + zy],
+    [xy - yx, zx + xz, yz + zy, -xx - yy + zz]
+  ];
+  const { values, vectors } = jacobiEigen4(N);
+  let k = 0;
+  for (let i = 1; i < 4; i++) if (values[i] > values[k]) k = i;
+  const [w, x, y, z] = [0, 1, 2, 3].map(r => vectors[r][k]);
+  const R = [
+    w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y),
+    2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x),
+    2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z
+  ];
+  const t = [0, 1, 2].map(r => cb[r] - (R[3 * r] * ca[0] + R[3 * r + 1] * ca[1] + R[3 * r + 2] * ca[2]));
+  let maxErr = 0;
+  for (let i = 0; i < n; i++) {
+    for (let r = 0; r < 3; r++) {
+      const v = R[3 * r] * A[i][0] + R[3 * r + 1] * A[i][1] + R[3 * r + 2] * A[i][2] + t[r];
+      maxErr = Math.max(maxErr, Math.abs(v - B[i][r]));
+    }
+  }
+  return { R, t, maxErr };
+}
+
+function jacobiEigen4(M) {
+  const a = M.map(r => r.slice());
+  const v = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let off = 0;
+    for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) off += a[p][q] * a[p][q];
+    if (off < 1e-30) break;
+    for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) {
+      if (Math.abs(a[p][q]) < 1e-300) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const tt = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(tt * tt + 1), s = tt * c;
+      for (let k = 0; k < 4; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq; }
+      for (let k = 0; k < 4; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk; }
+      for (let k = 0; k < 4; k++) { const vkp = v[k][p], vkq = v[k][q]; v[k][p] = c * vkp - s * vkq; v[k][q] = s * vkp + c * vkq; }
+    }
+  }
+  return { values: [0, 1, 2, 3].map(i => a[i][i]), vectors: v };
 }
 
 // ---------------------------------------------------------------------------

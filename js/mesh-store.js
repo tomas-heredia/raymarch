@@ -80,7 +80,8 @@ window.SDFMeshStore = (function () {
    *          sin indexar, en coordenadas de mundo del archivo), normals, colors (por esquina o null),
    *          meshCount, warnings[] }
    */
-  function add(data) {
+  // saved (opcional): el estado guardado en un proyecto (ver serialize): mismo id, ajustes y red
+  function add(data, saved = null) {
     const upAxis = DEFAULT_UP_AXIS[data.format] || 'y';
     // Con textura los colores van siempre (el shader los multiplica por ella)
     const { colors, uniform } = data.texture ? { colors: data.colors, uniform: null } : splitColors(data.colors);
@@ -127,6 +128,10 @@ window.SDFMeshStore = (function () {
       view: 'exact',
       // "GLSL completo" plegado por simetría (sdf.symmetric): 'auto' = solo si es exacta, 'on', 'off'
       symmetryExport: 'auto',
+      instanceExport: 'auto',
+      // Textura dentro del "GLSL completo": lado de la textura reducida (16/32/64) o 0 = solo colores en los
+      // vértices. Cuesta compilación: textura.glb (2 capas) 3 s sin, 5 s a 16, 11 s a 32 (Chrome/D3D11)
+      textureExport: 16,
       // Rellenar los agujeros al hornear (bordes abiertos: escaneos, caras faltantes). El archivo no cambia.
       closeHoles: true,
       // Sombreado (vista exacta y "GLSL completo" por clusters; no cambia la distancia):
@@ -134,6 +139,7 @@ window.SDFMeshStore = (function () {
       // 'smooth' = siempre interpoladas ("Shade Smooth"), 'flat' = normal de la geometría (caras planas)
       shading: data.normals ? 'file' : 'auto'
     };
+    if (saved) restoreSettings(mesh, saved);
     meshes.push(mesh);
     notify();
     return mesh;
@@ -224,6 +230,20 @@ window.SDFMeshStore = (function () {
     notify();
   }
 
+  function setTextureExport(id, value) {
+    const mesh = get(id);
+    if (!mesh) return;
+    mesh.textureExport = [0, 16, 32, 64].includes(Number(value)) ? Number(value) : 16;
+    notify();
+  }
+
+  function setInstanceExport(id, value) {
+    const mesh = get(id);
+    if (!mesh) return;
+    mesh.instanceExport = value === 'off' ? 'off' : 'auto';
+    notify();
+  }
+
   function setSymmetryExport(id, value) {
     const mesh = get(id);
     if (!mesh) return;
@@ -279,8 +299,58 @@ window.SDFMeshStore = (function () {
     return meshes.find(m => m.id === id) || null;
   }
 
+  // Ajustes que se guardan en un proyecto (.sdfproj). El SDF no: se vuelve a hornear al abrir.
+  const SAVED_SETTINGS = ['upAxis', 'sdfResolution', 'neuralQuality', 'view', 'symmetryExport', 'instanceExport', 'textureExport', 'closeHoles', 'shading', 'colorMode'];
+
+  /** Lo que hace falta para recrear la malla: los datos del archivo + ajustes + la red si está entrenada. */
+  function serialize(id) {
+    const m = get(id);
+    if (!m) return null;
+    const settings = {};
+    SAVED_SETTINGS.forEach(k => { settings[k] = m[k]; });
+    let neural = null;
+    if (m.neural.status === 'ready') {
+      const { status, progress, phase, ...rest } = m.neural;
+      neural = rest;
+    }
+    return {
+      data: {
+        name: m.name, format: m.format, fileSize: m.fileSize, meshCount: m.meshCount, warnings: m.warnings,
+        positions: m.positions, normals: m.normals,
+        // colors: los del archivo (uniformes o no); add() los vuelve a separar igual que al importar
+        colors: m.colors || (m.uniformColor ? uniformToColors(m.uniformColor, m.positions.length) : null),
+        uvs: m.uvs, triLayers: m.triLayers, texture: m.texture, exportColors: m.exportColors
+      },
+      saved: { id: m.id, settings, neural }
+    };
+  }
+
+  function uniformToColors(hex, n) {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = rgb[i % 3];
+    return out;
+  }
+
+  function restoreSettings(mesh, saved) {
+    if (typeof saved.id === 'string' && /^mesh_[A-Za-z0-9_]+$/.test(saved.id) && !get(saved.id)) mesh.id = saved.id;
+    const st = saved.settings || {};
+    if (st.upAxis === 'y' || st.upAxis === 'z') { mesh.upAxis = st.upAxis; mesh.bbox = computeBBox(mesh.positions, mesh.upAxis); }
+    if (SDF_RESOLUTIONS.includes(st.sdfResolution)) mesh.sdfResolution = st.sdfResolution;
+    if (NEURAL_QUALITIES[st.neuralQuality]) mesh.neuralQuality = st.neuralQuality;
+    if (st.symmetryExport === 'on' || st.symmetryExport === 'off') mesh.symmetryExport = st.symmetryExport;
+    if (st.instanceExport === 'off') mesh.instanceExport = 'off';
+    if ([0, 16, 32, 64].includes(st.textureExport)) mesh.textureExport = st.textureExport;
+    if (typeof st.closeHoles === 'boolean') mesh.closeHoles = st.closeHoles;
+    if (['smooth', 'flat', 'auto'].includes(st.shading) || (st.shading === 'file' && mesh.normals)) mesh.shading = st.shading;
+    if (st.colorMode === 'node' || (st.colorMode === 'file' && mesh.colors)) mesh.colorMode = st.colorMode;
+    if (saved.neural && Array.isArray(saved.neural.layers)) mesh.neural = { ...saved.neural, status: 'ready', progress: 1 };
+    if (st.view === 'grid' || (st.view === 'neural' && mesh.neural.status === 'ready')) mesh.view = st.view;
+  }
+
   return {
     add,
+    serialize,
     remove,
     get,
     setUpAxis,
@@ -291,6 +361,8 @@ window.SDFMeshStore = (function () {
     setView,
     setShading,
     setSymmetryExport,
+    setInstanceExport,
+    setTextureExport,
     setCloseHoles,
     setColorMode,
     getEditorPositions,
