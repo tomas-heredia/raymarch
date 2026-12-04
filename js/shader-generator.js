@@ -407,6 +407,10 @@ ${fold}
       symNote = ` · plegada por simetría (${S.keptTriangles} de ${S.totalTriangles} triángulos)`;
     }
     const V = M.vertices.length / 3, N = M.triangles.length / 3, K = M.clusters.length / 8;
+    // Piezas cerradas que se cruzan (buildClusteredMesh): después de la pasada por todos los clusters,
+    // una pasada por los clusters de cada otra pieza que contenga a p (adentro de alguna = adentro)
+    const PC = M.pieces, NP = PC ? PC.length / 8 : 0;
+    const itMax = NP ? 2 * (N + K) + NP + 2 : N + K; // las piezas son subconjuntos disjuntos
     const v3 = (a, o) => `vec3(${fmtExact(a[o])}, ${fmtExact(a[o + 1])}, ${fmtExact(a[o + 2])})`;
     const n3 = (a, o) => `vec3(${fmtCompact(a[o])}, ${fmtCompact(a[o + 1])}, ${fmtCompact(a[o + 2])})`; // normales: solo dan el signo
     const T = M.triangles, C = M.clusters;
@@ -452,11 +456,17 @@ ${lookupTree(0, N - 1, k => `a = ${T[3 * k]}; b = ${T[3 * k + 1]}; c = ${T[3 * k
 }
 
 // Malla '${label}': ${K} clusters (caja, primer triángulo, cantidad)
-void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n)
+void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n${NP ? ', out int pc' : ''})
 {
-${lookupTree(0, K - 1, k => `mn = ${v3(C, 8 * k)}; mx = ${v3(C, 8 * k + 4)}; s = ${Math.round(C[8 * k + 3])}; n = ${Math.round(C[8 * k + 7])};`)}
+${lookupTree(0, K - 1, k => `mn = ${v3(C, 8 * k)}; mx = ${v3(C, 8 * k + 4)}; s = ${Math.round(C[8 * k + 3])}; n = ${Math.round(C[8 * k + 7])};${NP ? ` pc = ${M.clusterSlots[k]};` : ''}`)}
 }
-
+${NP ? `
+// Malla '${label}': ${NP} piezas cerradas que se cruzan (caja, primer cluster, cantidad de clusters)
+void meshPiece_${meshId}(int i, out vec3 mn, out vec3 mx, out int c0, out int n)
+{
+${lookupTree(0, NP - 1, k => `mn = ${v3(PC, 8 * k)}; mx = ${v3(PC, 8 * k + 4)}; c0 = ${Math.round(PC[8 * k + 3])}; n = ${Math.round(PC[8 * k + 7])};`)}
+}
+` : ''}
 // Malla '${label}': cluster por donde arrancar en cada celda de ${G}x${G}x${G} del bounding box
 int meshStart_${meshId}(int i)
 {
@@ -486,7 +496,7 @@ ${fileN ? `    vec3 vs, sa, sb, sc; // normales del archivo (sombreado)
 ` : ''}${keep ? `    vec3 ba, bb, bc, bcp${sm ? ', bna, bnb, bnc' : ''}; // el triángulo más cercano (normal suave / color)
 ` : ''}    int ia, ib, ic;
     int n3 = 3 ${brk};
-    int nIt = ${N + K} ${brk};
+    int nIt = ${itMax} ${brk};
     // Arrancar por el cluster del triángulo más cercano a la celda de p (tabla ${G}³) y seguir en
     // forma cíclica: la primera distancia ya es chica y casi todos los demás clusters se podan
     vec3 g = clamp(floor((p - ${v3(SM, 0)}) * ${v3(SI, 0)}), 0.0, ${fmtCompact(G - 1)});
@@ -494,14 +504,37 @@ ${fileN ? `    vec3 vs, sa, sb, sc; // normales del archivo (sombreado)
     int done = 0;  // clusters ya vistos
     int t = 0;     // próximo triángulo
     int tEnd = 0;  // fin del cluster actual
-    // Cada vuelta: la cabecera de un cluster (si se terminó el actual) o un triángulo
-    for (int it = 0; it < ${N + K}; it++)
+${NP ? `    int pass = 0;        // 0 = todos los clusters; q = los de la pieza q
+    int passLen = ${K};  // clusters de la pasada
+    int curSlot = 0;     // pieza del cluster actual (0 = no se cruza con nadie)
+    int bestSlot = 0;
+    int pSlot = 0;       // pieza del triángulo más cercano de la pasada 0
+    bool inside = false;
+    float mag = 0.0;
+` : ''}    // Cada vuelta: la cabecera de un cluster (si se terminó el actual) o un triángulo
+    for (int it = 0; it < ${itMax}; it++)
     {
         if (it >= nIt) break;
         if (t >= tEnd)
         {
-            if (done >= ${K}) break;
-            meshClus_${meshId}(c, mn, mx, cs, cn);
+${NP ? `            if (done >= passLen)
+            {
+                // Fin de una pasada. La 0 da la distancia y el signo de su pieza; si esa pieza se cruza
+                // con otras, cada otra que contenga a p se recorre sola: adentro de alguna = adentro,
+                // con la mayor profundidad como módulo (cota inferior de la distancia real)
+                if (pass == 0) { mag = sqrt(best); inside = bestS < 0.0; pSlot = bestSlot; if (pSlot == 0) break; }
+                else if (passLen > 0 && bestS < 0.0) { inside = true; mag = max(mag, sqrt(best)); }
+                pass++;
+                if (pass > ${NP}) break;
+                meshPiece_${meshId}(pass - 1, mn, mx, c, passLen);
+                if (pass == pSlot || any(lessThan(p, mn)) || any(greaterThan(p, mx))) passLen = 0;
+                done = 0;
+                best = 1e20;
+                bestS = 0.0;
+                continue;
+            }
+` : `            if (done >= ${K}) break;
+`}            meshClus_${meshId}(c, mn, mx, cs, cn${NP ? ', curSlot' : ''});
             done++;
             c++;
             if (c >= ${K}) c = 0;
@@ -525,10 +558,10 @@ ${fileN ? `    vec3 vs, sa, sb, sc; // normales del archivo (sombreado)
         vec3 sn = feat == 1 ? na : (feat == 2 ? nb : (feat == 3 ? nc : normalize(cross(b - a, cc - a))));
         float s = dot(w, sn);
         float tol = best * 1e-4 + 1e-12;
-        if (d2 < best - tol) { best = d2; bestS = s;${keep ? ` ba = a; bb = b; bc = cc; bcp = cp;` : ''}${sm ? (fileN ? ' bna = sa; bnb = sb; bnc = sc;' : ' bna = na; bnb = nb; bnc = nc;') : ''}${colOn ? ' bca = ca; bcb = cb; bcc = ccl;' : ''} }
-        else if (d2 <= best + tol) { if (abs(s) > abs(bestS)) bestS = s; best = min(best, d2); }
+        if (d2 < best - tol) { best = d2; bestS = s;${NP ? ' bestSlot = curSlot;' : ''}${keep ? `${NP ? ' if (pass == 0) {' : ''} ba = a; bb = b; bc = cc; bcp = cp;${sm ? (fileN ? ' bna = sa; bnb = sb; bnc = sc;' : ' bna = na; bnb = nb; bnc = nc;') : ''}${colOn ? ' bca = ca; bcb = cb; bcc = ccl;' : ''}${NP ? ' }' : ''}` : ''} }
+        else if (d2 <= best + tol) { if (${NP ? 'curSlot == bestSlot && ' : ''}abs(s) > abs(bestS)) bestS = s; best = min(best, d2); }
     }
-${keep ? `    float dist = (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+${keep ? `    float dist = ${NP ? 'inside ? -mag : mag' : '(bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best)'};
     if (meshNrmMode == 1)
     {
 ${sm ? `        meshP0_${meshId} = p;
@@ -537,7 +570,7 @@ ${sm ? `        meshP0_${meshId} = p;
 ` : ''}${colOn ? `        vec3 bw = meshBary(bcp, ba, bb, bc);
         meshCol_${meshId} = bw.x * bca + bw.y * bcb + bw.z * bcc;
 ` : ''}    }
-    return dist;` : '    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);'}
+    return dist;` : NP ? '    return inside ? -mag : mag;' : '    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);'}
 }`;
   }
 
@@ -675,6 +708,7 @@ vec3 meshClosestPt(vec3 p, vec3 a, vec3 b, vec3 c, out int feat)
     const slack = 1.7321 * ex.voxel;
     const h = info.halfSize;
     const maxIt = ex.nodeCount + 1; // cada nodo sale de la pila a lo sumo una vez
+    const pieces = ex.pieceCount || 0; // piezas cerradas que se cruzan (buildExactData)
     return {
       uniform: `uniform highp sampler3D uMeshSdf_${meshId};\nuniform highp sampler2D ${tex};${texOn ? `\nuniform highp sampler2DArray uMeshTex_${meshId};` : ''}`,
       glsl: `${sm ? `// Sombreado suave de '${label}': lo anotado en el centro de normal() (coordenadas locales)
@@ -702,17 +736,17 @@ int meshV_${meshId}(float idx)
     return ${vb} + 2 * int(idx + 0.5);
 }
 
-// Malla '${label}': distancia exacta a ${ex.triCount} triángulos (BVH de ${ex.nodeCount} nodos en textura)
-// p en coordenadas del editor
-float meshExact_${meshId}(vec3 p)
+// Malla '${label}': triángulo más cercano debajo del nodo root del BVH (0 = toda la malla)
+// Devuelve la distancia al cuadrado; bestCp, bestTri y bestFeat dicen dónde
+float meshNearest_${meshId}(vec3 p, int root, out vec3 bestCp, out int bestTri, out int bestFeat)
 {
     int stack[${MESH_STACK_SIZE}];
     int sp = 1;
-    stack[0] = 0;
+    stack[0] = root;
     float best = 1e20;
-    vec3 bestCp = p;
-    int bestTri = 0;
-    int bestFeat = 0;
+    bestCp = p;
+    bestTri = 0;
+    bestFeat = 0;
     int itMax = ${maxIt} + int(min(time, 0.0)); // evita que el compilador desenrolle el bucle
     int leafMax = ${MESH_LEAF_SIZE} + int(min(time, 0.0));
     for (int it = 0; it < ${maxIt}; it++)
@@ -750,18 +784,61 @@ float meshExact_${meshId}(vec3 p)
             sp += 2;
         }
     }
-    // Signo: pseudo-normal del elemento más cercano (vértice: texel siguiente a su posición; arista: texels 1..3)
+    return best;
+}
+
+// Lado del punto según la pseudo-normal del elemento más cercano (>= 0: afuera)
+// (vértice: texel siguiente a su posición; arista: texels 1..3 del triángulo)
+float meshSide_${meshId}(vec3 p, vec3 cp, int tri, int feat)
+{
+    int k = ${ex.triBase} + ${stride} * tri;
+    vec4 ti = ${data}(k);
+    int ia = meshV_${meshId}(ti.x), ib = meshV_${meshId}(ti.y), ic = meshV_${meshId}(ti.z);
+    vec3 a = ${data}(ia).xyz;
+    vec3 n = feat == 0 ? cross(${data}(ib).xyz - a, ${data}(ic).xyz - a)
+           : feat <= 3 ? ${data}((feat == 1 ? ia : feat == 2 ? ib : ic) + 1).xyz
+           : ${data}(k + feat - 3).xyz;
+    return dot(p - cp, n);
+}
+
+// Malla '${label}': distancia exacta a ${ex.triCount} triángulos (BVH de ${ex.nodeCount} nodos en textura)
+// p en coordenadas del editor
+float meshExact_${meshId}(vec3 p)
+{
+    vec3 bestCp;
+    int bestTri, bestFeat;
+    float best = meshNearest_${meshId}(p, 0, bestCp, bestTri, bestFeat);
     int k = ${ex.triBase} + ${stride} * bestTri;
     vec4 ti = ${data}(k);
     int ia = meshV_${meshId}(ti.x), ib = meshV_${meshId}(ti.y), ic = meshV_${meshId}(ti.z);
     vec3 a = ${data}(ia).xyz;
     vec3 b = ${data}(ib).xyz;
     vec3 c = ${data}(ic).xyz;
-    vec3 n = bestFeat == 0 ? cross(b - a, c - a)
-           : bestFeat <= 3 ? ${data}((bestFeat == 1 ? ia : bestFeat == 2 ? ib : ic) + 1).xyz
-           : ${data}(k + bestFeat - 3).xyz;
-${keep ? `    float dist = (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);
-${sm ? (fileShade ? `    // Centro de normal(): normales del archivo (texels ${ex.shadeBase}..${ex.shadeBase + 2} del triángulo) interpoladas en el punto más cercano
+    float dist = (meshSide_${meshId}(p, bestCp, bestTri, bestFeat) >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+${pieces > 0 ? `    // ${pieces} piezas cerradas que se cruzan (tabla en el texel ${ex.pieceBase}): si la del triángulo más
+    // cercano es una (ti.w = su número), p puede estar adentro de otra aunque su cara diga "afuera"
+    // (cara enterrada). Adentro de cualquiera = adentro; módulo: la mayor profundidad (cota inferior)
+    int slot = int(ti.w + 0.5);
+    if (slot > 0)
+    {
+        bool inside = dist < 0.0;
+        float mag = abs(dist);
+        int nq = ${pieces} + int(min(time, 0.0));
+        for (int q = 0; q < ${pieces}; q++)
+        {
+            if (q >= nq) break;
+            if (q + 1 == slot) continue;
+            vec4 e0 = ${data}(${ex.pieceBase} + 2 * q);
+            vec4 e1 = ${data}(${ex.pieceBase} + 2 * q + 1);
+            if (any(lessThan(p, e0.xyz)) || any(greaterThan(p, e1.xyz))) continue;
+            vec3 qCp;
+            int qTri, qFeat;
+            float qd2 = meshNearest_${meshId}(p, int(e0.w + 0.5), qCp, qTri, qFeat);
+            if (meshSide_${meshId}(p, qCp, qTri, qFeat) < 0.0) { inside = true; mag = max(mag, sqrt(qd2)); }
+        }
+        dist = inside ? -mag : mag;
+    }
+` : ''}${keep ? `${sm ? (fileShade ? `    // Centro de normal(): normales del archivo (texels ${ex.shadeBase}..${ex.shadeBase + 2} del triángulo) interpoladas en el punto más cercano
     if (meshNrmMode == 1) meshN_${meshId} = meshNrmBlend(p, bestCp, dist, meshSmoothN(bestCp, a, b, c, ${data}(k + ${ex.shadeBase}).xyz, ${data}(k + ${ex.shadeBase + 1}).xyz, ${data}(k + ${ex.shadeBase + 2}).xyz, ${fmtCompact(smoothCos)}));
 ` : `    // Centro de normal(): pseudo-normales de los vértices interpoladas en el punto más cercano
     if (meshNrmMode == 1) meshN_${meshId} = meshNrmBlend(p, bestCp, dist, meshSmoothN(bestCp, a, b, c, ${data}(ia + 1).xyz, ${data}(ib + 1).xyz, ${data}(ic + 1).xyz, ${fmtCompact(smoothCos)}));
@@ -784,7 +861,7 @@ ${texOn ? `        // Textura: UV interpoladas (texels ${info.exact.uvBase}..${i
         }
 ` : ''}        meshCol_${meshId} = col;
     }
-` : ''}    return dist;` : `    return (dot(p - bestCp, n) >= 0.0 ? 1.0 : -1.0) * sqrt(best);`}
+` : ''}    return dist;` : `    return dist;`}
 }
 
 float ${fn}(vec3 p)

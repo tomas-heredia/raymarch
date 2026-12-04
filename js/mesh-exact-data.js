@@ -15,13 +15,18 @@
 //             k = 2i + 1 -> (max.xyz, n)       n = cantidad de triángulos (hoja) | 0 (interno; hijo izquierdo = i + 1)
 //   vért. i:  k = vertBase + 2i     -> (posición.xyz, 0)
 //             k = vertBase + 2i + 1 -> (pseudo-normal.xyz, 0)
-//   tri j:    k = triBase + triStride·j + 0    -> (índice de A, de B, de C, 0) (floats: exactos hasta 2^24)
+//   tri j:    k = triBase + triStride·j + 0    -> (índice de A, de B, de C, slot) (floats: exactos hasta 2^24;
+//                                                 slot = pieza que se cruza con otra, 1..pieceCount, o 0)
 //                                         + 1..3 -> pseudo-normales de las aristas AB, BC, CA
 //                    + shadeBase..+2 (solo con cornerNormals): normales del archivo en A, B, C (sombreado)
 //                    + colorBase..+2 (solo con cornerColors): color sRGB de la esquina A, B, C (.rgb)
 //                    + uvBase..uvBase+1 (solo con cornerUVs):
 //                      (uA, vA, uB, vB), (uC, vC, capa de textura o -1, densidad de UV = UV por unidad)
 //                    Las bases opcionales valen 0 cuando no están; triStride = 4 + 3 + 3 + 2 como mucho.
+//   pieza q:  k = pieceBase + 2q     -> (min.xyz, nodo raíz de su subárbol)
+//             k = pieceBase + 2q + 1 -> (max.xyz, 0)
+//             Piezas cerradas que se cruzan, se tocan o se contienen (detectOverlaps). Cada una es un
+//             subárbol del BVH; el signo se toma de la unión (createSignedDistance).
 // Antes cada triángulo repetía sus 3 vértices y sus 3 normales de vértice (9 texels): con millones de
 // triángulos (escaneos) el formato indexado ocupa ~40 % menos y la distancia es la misma.
 // Coordenadas del editor (las mismas que la grilla).
@@ -187,12 +192,53 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
       cen[3 * t + c] = (a + b + d) / 3;
     }
   }
+  // 4a. Piezas cerradas que PUEDEN cruzarse con otra (cajas superpuestas, o tocándose): cada una va en
+  // su propio subárbol del BVH, para poder recorrerla sola (ver detectOverlaps y createSignedDistance).
+  // El resto de los triángulos va en un último grupo. Sin candidatas el BVH es el de siempre.
+  const pieceRoot = [...parts.keys()];
+  const pieceIdx = new Map(pieceRoot.map((r, i) => [r, i]));
+  const triPiece = new Int32Array(triCount);
+  const pmin = pieceRoot.map(() => [Infinity, Infinity, Infinity]), pmax = pieceRoot.map(() => [-Infinity, -Infinity, -Infinity]);
+  const gmin = [Infinity, Infinity, Infinity], gmax = [-Infinity, -Infinity, -Infinity];
+  for (let t = 0; t < triCount; t++) {
+    const pi = triPiece[t] = pieceIdx.get(find(tris[3 * t]));
+    for (let c = 0; c < 3; c++) {
+      pmin[pi][c] = Math.min(pmin[pi][c], bmin[3 * t + c]); pmax[pi][c] = Math.max(pmax[pi][c], bmax[3 * t + c]);
+      gmin[c] = Math.min(gmin[c], bmin[3 * t + c]); gmax[c] = Math.max(gmax[c], bmax[3 * t + c]);
+    }
+  }
+  const touchTol = 1e-6 * Math.max(gmax[0] - gmin[0], gmax[1] - gmin[1], gmax[2] - gmin[2]);
+  const boxesMeet = (i, j) => [0, 1, 2].every(c => pmin[i][c] <= pmax[j][c] + touchTol && pmin[j][c] <= pmax[i][c] + touchTol);
+  const closedPieces = pieceRoot.map((r, i) => i).filter(i => !parts.get(pieceRoot[i]).open);
+  const candPairs = [];
+  const isCand = new Uint8Array(pieceRoot.length);
+  // Pares por barrido en X (con miles de piezas, todos contra todos sería cuadrático en las cajas)
+  const byX = closedPieces.slice().sort((i, j) => pmin[i][0] - pmin[j][0]);
+  for (let a = 0; a < byX.length; a++) {
+    for (let b = a + 1; b < byX.length && pmin[byX[b]][0] <= pmax[byX[a]][0] + touchTol; b++) {
+      if (boxesMeet(byX[a], byX[b])) { candPairs.push([byX[a], byX[b]]); isCand[byX[a]] = isCand[byX[b]] = 1; }
+    }
+  }
+  const groupOfPiece = new Int32Array(pieceRoot.length).fill(-1);
+  const groups = []; // { piece (-1 = resto), start, end, root, nodeEnd }
+  for (let i = 0; i < pieceRoot.length; i++) if (isCand[i]) { groupOfPiece[i] = groups.length; groups.push({ piece: i }); }
+  const restGroup = groups.length;
   const order = new Int32Array(triCount);
-  for (let i = 0; i < triCount; i++) order[i] = i;
+  {
+    const gcount = new Int32Array(restGroup + 1);
+    const gOf = t => (groupOfPiece[triPiece[t]] >= 0 ? groupOfPiece[triPiece[t]] : restGroup);
+    for (let t = 0; t < triCount; t++) gcount[gOf(t)]++;
+    const gpos = new Int32Array(restGroup + 2);
+    for (let g = 0; g <= restGroup; g++) gpos[g + 1] = gpos[g] + gcount[g];
+    for (let g = 0; g < restGroup; g++) { groups[g].start = gpos[g]; groups[g].end = gpos[g + 1]; }
+    if (gcount[restGroup] > 0) groups.push({ piece: -1, start: gpos[restGroup], end: gpos[restGroup + 1] });
+    const fill = gpos.slice(0, restGroup + 1);
+    for (let t = 0; t < triCount; t++) order[fill[gOf(t)]++] = t;
+  }
   const nodes = []; // { min, max, a, n }
   let depth = 0;
 
-  function build(start, end, level) {
+  function build(start, end, level, groupLo = -1, groupHi = -1) {
     depth = Math.max(depth, level);
     const node = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], a: 0, n: 0 };
     const cmin = [Infinity, Infinity, Infinity], cmax = [-Infinity, -Infinity, -Infinity];
@@ -207,6 +253,15 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     }
     const index = nodes.length;
     nodes.push(node);
+    // Varios grupos: se parten por grupos enteros (cada pieza candidata queda en un subárbol)
+    if (groupHi - groupLo > 1) {
+      const gm = (groupLo + groupHi) >> 1;
+      build(start, groups[gm].start, level + 1, groupLo, gm);
+      node.a = build(groups[gm].start, end, level + 1, gm, groupHi);
+      node.n = 0;
+      return index;
+    }
+    if (groupHi - groupLo === 1) { groups[groupLo].root = index; groups[groupLo].level = level; }
     if (end - start <= leafSize) {
       node.a = start;
       node.n = end - start;
@@ -221,7 +276,15 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     node.n = 0;
     return index;
   }
-  build(0, triCount, 1);
+  build(0, triCount, 1, 0, groups.length);
+  // Cada subárbol de grupo ocupa nodos consecutivos [root, nodeEnd) (preorden: el hijo izquierdo es
+  // root + 1); nodeEnd = 1 + el mayor índice debajo de root. Sus hojas (los clusters) también son consecutivas.
+  for (const g of groups) {
+    let end = g.root + 1;
+    const st = [g.root];
+    while (st.length) { const ni = st.pop(); end = Math.max(end, ni + 1); if (nodes[ni].n === 0) st.push(ni + 1, nodes[ni].a); }
+    g.nodeEnd = end;
+  }
   if (depth + 2 > MESH_STACK_SIZE) throw new Error(`El BVH quedó demasiado profundo (${depth} niveles).`);
 
   // 5. Empaquetar en RGBA32F
@@ -234,7 +297,10 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
   const shadeBase = cornerN ? triStride : 0; if (cornerN) triStride += 3;
   const colorBase = cornerC ? triStride : 0; if (cornerC) triStride += 3;
   const uvBase = cornerT ? triStride : 0; if (cornerT) triStride += 2;
-  const texels = triBase + triStride * triCount;
+  // Tabla de piezas que se cruzan (lugar para todas las candidatas; se usan las primeras pieceCount)
+  const candGroups = groups.filter(g => g.piece >= 0);
+  const pieceBase = triBase + triStride * triCount;
+  const texels = pieceBase + 2 * candGroups.length;
   // Ancho: el mínimo que deja el alto dentro del límite de la GPU (maxTextureSize). Si ni con el ancho
   // máximo entra, fits = false: los datos sirven en la CPU (hornear la grilla) pero no como textura.
   let width = Math.min(MESH_DATA_WIDTH, maxTextureSize);
@@ -275,7 +341,101 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     }
   }
 
-  return { data, width, widthLog2: Math.round(Math.log2(width)), height, fits, texels, nodeCount, vertBase, triBase, triStride, shadeBase, colorBase, uvBase, hasColors: !!cornerC, triCount, vertexCount: vertCount, holes, openEdges, nonManifoldEdges, depth, flipped, parts: parts.size, flippedParts };
+  const E = { data, width, widthLog2: Math.round(Math.log2(width)), height, fits, texels, nodeCount, vertBase, triBase, triStride, shadeBase, colorBase, uvBase, hasColors: !!cornerC, triCount, vertexCount: vertCount, holes, openEdges, nonManifoldEdges, depth, flipped, parts: parts.size, flippedParts,
+    pieceBase, pieceCount: 0, pieces: [] };
+
+  // 6. ¿Qué candidatas se cruzan (o se tocan, o una encierra a la otra) de verdad? Esas reciben un
+  // número (slot 1..pieceCount) en el .w del texel 0 de cada triángulo y una entrada en la tabla:
+  //   pieza q: k = pieceBase + 2q -> (min.xyz, nodo raíz), k + 1 -> (max.xyz, 0)
+  if (candPairs.length) {
+    const groupOfCand = new Map(candGroups.map(g => [g.piece, g]));
+    const hit = detectOverlaps(E, candPairs.map(([a, b]) => [groupOfCand.get(a), groupOfCand.get(b)]), touchTol);
+    let q = 0;
+    for (const g of candGroups) {
+      if (!hit.has(g)) continue;
+      const slot = ++q;
+      for (let j = g.start; j < g.end; j++) data[4 * (triBase + triStride * j) + 3] = slot;
+      const nd = nodes[g.root];
+      put(pieceBase + 2 * (slot - 1), nd.min[0], nd.min[1], nd.min[2], g.root);
+      put(pieceBase + 2 * (slot - 1) + 1, nd.max[0], nd.max[1], nd.max[2], 0);
+      E.pieces.push({ slot, root: g.root, nodeEnd: g.nodeEnd, start: g.start, end: g.end, min: nd.min.slice(), max: nd.max.slice() });
+    }
+    E.pieceCount = q;
+  }
+  return E;
+}
+
+// Piezas cerradas cuyos volúmenes se cortan, se tocan o se contienen: un vértice de una adentro de
+// (o sobre) la otra, o una arista de una que atraviesa un triángulo de la otra (dos barras en cruz no
+// tienen ningún vértice adentro de la otra). pairs: [[grupoA, grupoB]] con root y [start, end) de
+// triángulos ya empaquetados. Devuelve el Set de grupos que se cruzan con alguno.
+function detectOverlaps(E, pairs, tol) {
+  const D = E.data, S = E.triStride, triBase = E.triBase;
+  const nearest = createNearest(E);
+  const r = { d2: 0, side: 0, slot: 0 };
+  const vtx = (j, c) => { const o = 4 * (E.vertBase + 2 * D[4 * (triBase + S * j) + c]); return [D[o], D[o + 1], D[o + 2]]; };
+  const tol2 = tol * tol;
+  // ¿Algún vértice de `from` adentro de la pieza `into` (o a menos de tol de su superficie)?
+  const vertexInside = (from, into) => {
+    const seen = new Set();
+    const lo = D.subarray(8 * into.root, 8 * into.root + 3), hi = D.subarray(8 * into.root + 4, 8 * into.root + 7);
+    for (let j = from.start; j < from.end; j++) {
+      for (let c = 0; c < 3; c++) {
+        const vi = D[4 * (triBase + S * j) + c];
+        if (seen.has(vi)) continue;
+        seen.add(vi);
+        const [x, y, z] = vtx(j, c);
+        if (x < lo[0] - tol || y < lo[1] - tol || z < lo[2] - tol || x > hi[0] + tol || y > hi[1] + tol || z > hi[2] + tol) continue;
+        nearest(x, y, z, into.root, Infinity, r);
+        if (r.side < 0 || r.d2 <= tol2) return true;
+      }
+    }
+    return false;
+  };
+  // ¿Alguna arista de `from` atraviesa un triángulo de `into`? (BVH de `into` podado por la caja del segmento)
+  const edgeCrosses = (from, into) => {
+    const st = [];
+    for (let j = from.start; j < from.end; j++) {
+      for (let c = 0; c < 3; c++) {
+        const a = vtx(j, c), b = vtx(j, (c + 1) % 3);
+        const lo = [0, 1, 2].map(k => Math.min(a[k], b[k]) - tol), hi = [0, 1, 2].map(k => Math.max(a[k], b[k]) + tol);
+        st.length = 0;
+        st.push(into.root);
+        while (st.length) {
+          const ni = st.pop(), o = 8 * ni;
+          if (D[o] > hi[0] || D[o + 1] > hi[1] || D[o + 2] > hi[2] || D[o + 4] < lo[0] || D[o + 5] < lo[1] || D[o + 6] < lo[2]) continue;
+          const count = Math.round(D[o + 7]);
+          if (count === 0) { st.push(ni + 1, Math.round(D[o + 3])); continue; }
+          const s0 = Math.round(D[o + 3]);
+          for (let t = s0; t < s0 + count; t++) {
+            if (segmentHitsTriangle(a, b, vtx(t, 0), vtx(t, 1), vtx(t, 2))) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  const hit = new Set();
+  for (const [A, B] of pairs) {
+    if (hit.has(A) && hit.has(B)) continue;
+    if (vertexInside(A, B) || vertexInside(B, A) || edgeCrosses(A, B) || edgeCrosses(B, A)) { hit.add(A); hit.add(B); }
+  }
+  return hit;
+}
+
+// Segmento ab contra el triángulo (p0, p1, p2), incluidos los bordes (Möller–Trumbore)
+function segmentHitsTriangle(a, b, p0, p1, p2) {
+  const d = sub(b, a), e1 = sub(p1, p0), e2 = sub(p2, p0);
+  const h = cross(d, e2), det = dot(e1, h);
+  if (Math.abs(det) < 1e-30) return false; // paralelo: si se apoyan, lo ve vertexInside
+  const f = 1 / det, s = sub(a, p0);
+  const u = f * dot(s, h);
+  if (u < 0 || u > 1) return false;
+  const q = cross(s, e1);
+  const v = f * dot(d, q);
+  if (v < 0 || u + v > 1) return false;
+  const t = f * dot(e2, q);
+  return t >= 0 && t <= 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -539,9 +699,27 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
     }
   }
   const clusters = [];
+  const clusterOfNode = new Int32Array(E.nodeCount).fill(-1);
   for (let i = 0; i < E.nodeCount; i++) {
     const o = 8 * i;
-    if (Math.round(D[o + 7]) > 0) clusters.push(D[o], D[o + 1], D[o + 2], D[o + 3], D[o + 4], D[o + 5], D[o + 6], D[o + 7]);
+    if (Math.round(D[o + 7]) > 0) {
+      clusterOfNode[i] = clusters.length / 8;
+      clusters.push(D[o], D[o + 1], D[o + 2], D[o + 3], D[o + 4], D[o + 5], D[o + 6], D[o + 7]);
+    }
+  }
+  // Piezas que se cruzan (buildExactData): cada una es un subárbol, así que sus clusters (hojas en
+  // preorden) son consecutivos. pieces: 8 por pieza (min.xyz, primer cluster, max.xyz, cantidad);
+  // clusterSlots: la pieza de cada cluster (0 = una que no se cruza con nadie).
+  let pieces = null, clusterSlots = null;
+  if (E.pieceCount > 0) {
+    pieces = new Float32Array(8 * E.pieceCount);
+    clusterSlots = new Int32Array(clusters.length / 8);
+    for (const pc of E.pieces) {
+      let c0 = Infinity, c1 = -1;
+      for (let i = pc.root; i < pc.nodeEnd; i++) if (clusterOfNode[i] >= 0) { c0 = Math.min(c0, clusterOfNode[i]); c1 = Math.max(c1, clusterOfNode[i]); }
+      for (let c = c0; c <= c1; c++) clusterSlots[c] = pc.slot;
+      pieces.set([pc.min[0], pc.min[1], pc.min[2], c0, pc.max[0], pc.max[1], pc.max[2], c1 - c0 + 1], 8 * (pc.slot - 1));
+    }
   }
   // Tabla de arranque: el bbox en START_GRID³ celdas; cada celda guarda el cluster del triángulo
   // más cercano a su centro. El shader recorre los clusters en forma cíclica desde ahí: arranca
@@ -582,6 +760,8 @@ export function buildClusteredMesh(positions, clusterSize = 16, { keepOrientatio
     startMin: lo,
     startMax: hi,
     startCluster,
+    pieces,
+    clusterSlots,
     openEdges: E.openEdges,
     nonManifoldEdges: E.nonManifoldEdges
   };
@@ -867,6 +1047,40 @@ export function buildSymmetricClusterMesh(positions, clusterSize = 16, { cornerN
  * Sin reservar memoria por llamada: sirve para hornear grillas grandes.
  */
 export function createSignedDistance(E) {
+  const nearest = createNearest(E);
+  const D = E.data, P = E.pieceBase, m = E.pieceCount || 0;
+  const r = { d2: 0, side: 0, slot: 0 };
+  // maxDist (opcional): cota superior conocida de |distancia| (p. ej. |vecino| + paso, porque el
+  // SDF es 1-Lipschitz). Poda casi todo el BVH sin cambiar el resultado; si la cota estaba mal y
+  // no aparece ningún triángulo, se repite sin cota.
+  return function signedDistance(px, py, pz, maxDist = Infinity) {
+    const bound = maxDist < Infinity ? (maxDist * 1.0001 + 1e-9) ** 2 : Infinity;
+    if (!nearest(px, py, pz, 0, bound, r)) return signedDistance(px, py, pz);
+    const d = Math.sqrt(r.d2);
+    // Piezas que se cruzan (ver detectOverlaps): el signo de la pieza del triángulo más cercano es
+    // correcto para ESA pieza, pero el punto puede estar adentro de otra (cara enterrada). Adentro de
+    // cualquiera = adentro de la unión. Módulo adentro: el mayor entre d y la profundidad en cada pieza
+    // que lo contiene (todas son cotas inferiores de la distancia al borde de la unión).
+    // Una pieza que no se cruza con nadie (slot 0) no puede tener adentro a otra: listo.
+    const slot = r.slot;
+    if (slot === 0 || m === 0) return r.side >= 0 ? d : -d;
+    let inside = r.side < 0, mag = d;
+    for (let q = 0; q < m; q++) {
+      if (q + 1 === slot) continue;
+      const o = 4 * (P + 2 * q);
+      if (px < D[o] || py < D[o + 1] || pz < D[o + 2] || px > D[o + 4] || py > D[o + 5] || pz > D[o + 6]) continue;
+      // Adentro de la pieza q, su profundidad es <= |resultado| <= maxDist: con la misma cota alcanza
+      if (!nearest(px, py, pz, Math.round(D[o + 3]), bound, r) && !nearest(px, py, pz, Math.round(D[o + 3]), Infinity, r)) continue;
+      if (r.side < 0) { inside = true; mag = Math.max(mag, Math.sqrt(r.d2)); }
+    }
+    return inside ? -mag : mag;
+  };
+}
+
+// Recorrido del BVH desde el nodo `root` (0 = toda la malla; la raíz de una pieza = solo esa pieza).
+// Deja en out: d2 (distancia al cuadrado), side (lado según la pseudo-normal del elemento más cercano:
+// >= 0 afuera) y slot (pieza que se cruza, 0 = ninguna). Devuelve false si nada quedó bajo `best`.
+function createNearest(E) {
   const D = E.data, triBase = E.triBase, vertBase = E.vertBase, S = E.triStride;
   const stack = new Int32Array(MESH_STACK_SIZE);
   const cp = new Float64Array(3);
@@ -877,13 +1091,9 @@ export function createSignedDistance(E) {
     const qz = Math.max(D[o + 2] - pz, 0, pz - D[o + 6]);
     return qx * qx + qy * qy + qz * qz;
   };
-  // maxDist (opcional): cota superior conocida de |distancia| (p. ej. |vecino| + paso, porque el
-  // SDF es 1-Lipschitz). Poda casi todo el BVH sin cambiar el resultado; si la cota estaba mal y
-  // no aparece ningún triángulo, se repite sin cota.
-  return function signedDistance(px, py, pz, maxDist = Infinity) {
+  return function nearest(px, py, pz, root, best, out) {
     let sp = 1;
-    stack[0] = 0;
-    let best = maxDist < Infinity ? (maxDist * 1.0001 + 1e-9) ** 2 : Infinity;
+    stack[0] = root;
     let found = false, bx = 0, by = 0, bz = 0, bestTri = 0, bestFeat = 0;
     while (sp > 0) {
       const ni = stack[--sp];
@@ -906,7 +1116,7 @@ export function createSignedDistance(E) {
         else { stack[sp++] = L; stack[sp++] = R; }
       }
     }
-    if (!found) return signedDistance(px, py, pz);
+    if (!found) return false;
     const o = 4 * (triBase + S * bestTri);
     const a = 4 * (vertBase + 2 * D[o]), b = 4 * (vertBase + 2 * D[o + 1]), c = 4 * (vertBase + 2 * D[o + 2]);
     let nx, ny, nz;
@@ -919,8 +1129,10 @@ export function createSignedDistance(E) {
       const on = bestFeat <= 3 ? [a, b, c][bestFeat - 1] + 4 : o + 4 * (bestFeat - 3);
       nx = D[on]; ny = D[on + 1]; nz = D[on + 2];
     }
-    const s = (px - bx) * nx + (py - by) * ny + (pz - bz) * nz >= 0 ? 1 : -1;
-    return s * Math.sqrt(best);
+    out.d2 = best;
+    out.side = (px - bx) * nx + (py - by) * ny + (pz - bz) * nz;
+    out.slot = Math.round(D[o + 3]);
+    return true;
   };
 }
 

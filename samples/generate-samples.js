@@ -16,6 +16,7 @@
 //   textura.glb -> la L con una textura de cuadrantes (orientación) y el toro con franjas repetidas
 //     (REPEAT, segunda textura de otro tamaño): prueba las texturas de la vista exacta.
 //   caja-abierta.obj -> caja con un agujero con isla (arriba) y uno simple (abajo): prueba "Cerrar agujeros".
+//   piezas-cruzadas.obj -> piezas cerradas que se atraviesan: prueba el signo de la unión.
 // Los bounding boxes esperados están en samples/README.md.
 // ============================================================================
 
@@ -461,4 +462,57 @@ console.log(`OK: ${bv.length} vértices, ${it.length} triángulos -> blob-organi
   fs.writeFileSync(out('caja-abierta.obj'), '# Caja con agujeros (arriba con una isla, abajo simple): prueba "Cerrar agujeros"\n' +
     V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
   console.log(`OK: caja abierta, ${F.length} triángulos -> caja-abierta.obj`);
+}
+
+// --- Piezas cerradas que se atraviesan (Y arriba): prueba el signo de la unión -------------------
+// Cada pieza es cerrada y está bien orientada, pero se meten unas en otras (como dos objetos de
+// Blender exportados juntos sin unir). Adentro de la unión hay caras "enterradas" de otra pieza:
+// el signo por pseudo-normal de esa pieza dice "afuera" aunque el punto esté adentro de la vecina.
+//  - dos barras en cruz (X y Z): ningún vértice cae adentro de la otra, solo se cruzan aristas y caras;
+//  - una esfera que se mete en la punta +X de la barra X;
+//  - una esfera chica entera adentro de la barra Z (pieza anidada: toda su superficie enterrada);
+//  - un toro aparte, que no toca a nadie (no tiene que costar nada de más).
+// bbox min (-1.5, -0.6, -1.5) · max (2.3, 0.6, 2.95).
+{
+  const V = [], F = [];
+  const box = (lo, hi) => {
+    const b = V.length + 1;
+    for (let i = 0; i < 8; i++) V.push([i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]]);
+    // caras con normal hacia afuera (índices locales 0..7: bit 0 = x, bit 1 = y, bit 2 = z)
+    [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+      .forEach(([a, c, d, e]) => F.push([b + a, b + c, b + d], [b + a, b + d, b + e]));
+  };
+  const sphere = (cx, cy, cz, r, nu = 16, nv = 10) => {
+    const b = V.length + 1;
+    V.push([cx, cy + r, cz]);
+    for (let j = 1; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const th = Math.PI * j / nv, ph = 2 * Math.PI * i / nu;
+      V.push([cx + r * Math.sin(th) * Math.cos(ph), cy + r * Math.cos(th), cz - r * Math.sin(th) * Math.sin(ph)].map(v => +v.toFixed(6)));
+    }
+    V.push([cx, cy - r, cz]);
+    const ring = (j, i) => b + 1 + (j - 1) * nu + (i % nu);
+    const bottom = b + 1 + (nv - 1) * nu;
+    for (let i = 0; i < nu; i++) {
+      F.push([b, ring(1, i), ring(1, i + 1)]);
+      for (let j = 1; j < nv - 1; j++) F.push([ring(j, i), ring(j + 1, i), ring(j + 1, i + 1)], [ring(j, i), ring(j + 1, i + 1), ring(j, i + 1)]);
+      F.push([ring(nv - 1, i), bottom, ring(nv - 1, i + 1)]);
+    }
+  };
+  const torus = (cx, cy, cz, R, r, nu = 16, nv = 8) => {
+    const b = V.length + 1;
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+      const u = 2 * Math.PI * i / nu, v = 2 * Math.PI * j / nv;
+      V.push([cx + (R + r * Math.cos(v)) * Math.cos(u), cy + r * Math.sin(v), cz + (R + r * Math.cos(v)) * Math.sin(u)].map(x => +x.toFixed(6)));
+    }
+    const id = (i, j) => b + (i % nu) * nv + (j % nv);
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) F.push([id(i, j), id(i, j + 1), id(i + 1, j + 1)], [id(i, j), id(i + 1, j + 1), id(i + 1, j)]);
+  };
+  box([-1.5, -0.4, -0.4], [1.5, 0.4, 0.4]);   // barra X
+  box([-0.4, -0.4, -1.5], [0.4, 0.4, 1.5]);   // barra Z (cruza a la barra X)
+  sphere(1.7, 0, 0, 0.6);                     // se mete en la punta +X
+  sphere(0, 0, -1.1, 0.25);                   // anidada en la barra Z
+  torus(0, 0, 2.4, 0.4, 0.15);                // aparte
+  fs.writeFileSync(out('piezas-cruzadas.obj'), '# Piezas cerradas que se atraviesan: prueba el signo de la union\n' +
+    V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
+  console.log(`OK: piezas cruzadas, ${F.length} triángulos -> piezas-cruzadas.obj`);
 }

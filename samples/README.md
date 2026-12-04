@@ -19,6 +19,8 @@ Pieza en "L" cerrada (12 vértices, 20 triángulos, volumen 4), un toro low-poly
 
 `chef_hat.obj` no lo genera `generate-samples.js` (viene de un modelador).
 
+`piezas-cruzadas.obj` (la genera `generate-samples.js`, 856 triángulos, 5 piezas cerradas): dos barras en cruz (ningún vértice de una adentro de la otra), una esfera metida en la punta +X, una esfera chica entera adentro de la barra Z y un toro aparte. Prueba el signo de la unión: el inspector muestra "Piezas que se cruzan: 4 de 5". Cortándola con una esfera (resta CSG) el corte se ve limpio; antes salían rayas y agujeros sobre las caras enterradas. bbox min (-1.5, -0.6, -1.5) · max (2.3, 0.6, 2.95).
+
 `caja-abierta.obj` (la genera `generate-samples.js`): caja X 0..3, Y 0..1,5, Z 0..3 con dos agujeros: arriba solo queda el cuadrado del centro (un agujero con una isla) y abajo falta el del centro (agujero simple). Con "Cerrar agujeros" (por defecto) se ve la caja entera; sin eso, el signo falla cerca de los agujeros. bbox min (0, 0, 0) · max (3, 1.5, 3).
 
 `Skeleton_Hand.obj` (escaneo Artec, 155 MB, 2 123 160 triángulos, en milímetros: bbox min (-82.85, -42.52, -14.71) · max (56.91, 33.82, 228.79)): prueba de mallas enormes. Sus datos exactos no entran en una textura de 1024 de ancho (necesitan 20 811 filas; el máximo de la GPU suele ser 16 384), así que el editor usa 2048 × 10 406. Al agregarla entra normalizada a 2 (mide 243 unidades: está en milímetros). A su base le falta la cara de atrás (2216 aristas abiertas, 10 agujeros): "Cerrar agujeros" la rellena con 2232 triángulos.

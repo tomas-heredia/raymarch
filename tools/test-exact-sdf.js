@@ -58,14 +58,34 @@ function closestPtTri(p, a, b, c) {
   return [add(a, add(mul(ab, vb * denom), mul(ac, vc * denom))), 0];
 }
 
+// Réplica de meshExact_<id>: recorrido desde la raíz y, si la pieza más cercana se cruza con otras,
+// el mismo recorrido desde la raíz de cada una que contenga a p (adentro de alguna = adentro)
 function exactSdf(E, p) {
+  const tex = k => [E.data[4 * k], E.data[4 * k + 1], E.data[4 * k + 2], E.data[4 * k + 3]];
+  const r0 = exactNearest(E, p, 0);
+  const d = Math.sqrt(r0.best);
+  let visits = r0.visits;
+  if (r0.slot === 0) return { d: r0.side >= 0 ? d : -d, visits };
+  let inside = r0.side < 0, mag = d;
+  for (let q = 0; q < E.pieceCount; q++) {
+    if (q + 1 === r0.slot) continue;
+    const e0 = tex(E.pieceBase + 2 * q), e1 = tex(E.pieceBase + 2 * q + 1);
+    if ([0, 1, 2].some(i => p[i] < e0[i] || p[i] > e1[i])) continue;
+    const rq = exactNearest(E, p, Math.round(e0[3]));
+    visits += rq.visits;
+    if (rq.side < 0) { inside = true; mag = Math.max(mag, Math.sqrt(rq.best)); }
+  }
+  return { d: inside ? -mag : mag, visits };
+}
+
+function exactNearest(E, p, root) {
   const tex = k => [E.data[4 * k], E.data[4 * k + 1], E.data[4 * k + 2], E.data[4 * k + 3]];
   const boxD2 = (k) => {
     const mn = tex(k), mx = tex(k + 1);
     const q = [0, 1, 2].map(i => Math.max(mn[i] - p[i], 0, p[i] - mx[i]));
     return dot(q, q);
   };
-  const stack = [0];
+  const stack = [root];
   let best = 1e20, bestCp = null, bestTri = 0, bestFeat = 0;
   let visits = 0;
   while (stack.length) {
@@ -100,8 +120,7 @@ function exactSdf(E, p) {
     n = cross(sub(b, a), sub(c, a));
   } else if (bestFeat <= 3) n = tex(vi[bestFeat - 1] + 1).slice(0, 3); // pseudo-normal del vértice
   else n = tex(k + bestFeat - 3).slice(0, 3);                           // aristas: texels 1..3
-  const s = dot(sub(p, bestCp), n) >= 0 ? 1 : -1;
-  return { d: s * Math.sqrt(best), visits };
+  return { best, side: dot(sub(p, bestCp), n), slot: Math.round(ti[3]), visits };
 }
 
 // ---------- verdad por fuerza bruta ----------
@@ -139,27 +158,45 @@ function clusterSdf(M, p) {
     return Math.min(G - 1, Math.max(0, Math.floor((p[k] - M.startMin[k]) * inv)));
   });
   const startC = M.startCluster[g[0] + G * (g[1] + G * g[2])];
-  let best = 1e20, bestS = 0, tris = 0;
-  for (let j = 0; j < K; j++) {
-    const c = (startC + j) % K;
-    if (boxD2(c) > best * 1.0001 + 1e-12) continue; // igual que el GLSL
-
-    const start = Math.round(C[8 * c + 3]), count = Math.round(C[8 * c + 7]);
-    for (let t = 0; t < count; t++) {
-      tris++;
-      const id = [T[3 * (start + t)], T[3 * (start + t) + 1], T[3 * (start + t) + 2]];
-      const P = id.map(i => [Vv[3 * i], Vv[3 * i + 1], Vv[3 * i + 2]]);
-      const [cp, feat] = closestPtTri(p, P[0], P[1], P[2]);
-      const v = sub(p, cp), d2 = dot(v, v);
-      let n;
-      if (feat >= 1 && feat <= 3) { const i = id[feat - 1]; n = [Nn[3 * i], Nn[3 * i + 1], Nn[3 * i + 2]]; }
-      else { n = cross(sub(P[1], P[0]), sub(P[2], P[0])); const l = Math.hypot(...n); n = mul(n, 1 / l); }
-      const s = dot(v, n);
-      if (d2 < best - tieTol(best)) { best = d2; bestS = s; }
-      else if (d2 <= best + tieTol(best)) { if (Math.abs(s) > Math.abs(bestS)) bestS = s; best = Math.min(best, d2); }
+  let tris = 0;
+  const slots = M.clusterSlots;
+  // Una pasada: clusters [first, first + len) recorridos en forma cíclica desde `from`
+  const sweep = (from, first, len) => {
+    let best = 1e20, bestS = 0, bestSlot = 0;
+    for (let j = 0; j < len; j++) {
+      const c = first + (from - first + j) % len;
+      if (boxD2(c) > best * 1.0001 + 1e-12) continue; // igual que el GLSL
+      const slot = slots ? slots[c] : 0;
+      const start = Math.round(C[8 * c + 3]), count = Math.round(C[8 * c + 7]);
+      for (let t = 0; t < count; t++) {
+        tris++;
+        const id = [T[3 * (start + t)], T[3 * (start + t) + 1], T[3 * (start + t) + 2]];
+        const P = id.map(i => [Vv[3 * i], Vv[3 * i + 1], Vv[3 * i + 2]]);
+        const [cp, feat] = closestPtTri(p, P[0], P[1], P[2]);
+        const v = sub(p, cp), d2 = dot(v, v);
+        let n;
+        if (feat >= 1 && feat <= 3) { const i = id[feat - 1]; n = [Nn[3 * i], Nn[3 * i + 1], Nn[3 * i + 2]]; }
+        else { n = cross(sub(P[1], P[0]), sub(P[2], P[0])); const l = Math.hypot(...n); n = mul(n, 1 / l); }
+        const s = dot(v, n);
+        // Empate con otra pieza: su signo no vale para la pieza anotada (solo baja la distancia)
+        if (d2 < best - tieTol(best)) { best = d2; bestS = s; bestSlot = slot; }
+        else if (d2 <= best + tieTol(best)) { if (slot === bestSlot && Math.abs(s) > Math.abs(bestS)) bestS = s; best = Math.min(best, d2); }
+      }
     }
+    return { best, bestS, bestSlot };
+  };
+  const r0 = sweep(startC, 0, K);
+  const d = Math.sqrt(r0.best);
+  if (!M.pieces || r0.bestSlot === 0) return { d: (r0.bestS >= 0 ? 1 : -1) * d, tris };
+  // Piezas que se cruzan: adentro de alguna que contenga a p = adentro (como meshExact_<id>)
+  let inside = r0.bestS < 0, mag = d;
+  for (let q = 0; q < M.pieces.length / 8; q++) {
+    const e = M.pieces.subarray(8 * q, 8 * q + 8);
+    if (q + 1 === r0.bestSlot || [0, 1, 2].some(i => p[i] < e[i] || p[i] > e[4 + i])) continue;
+    const rq = sweep(e[3], e[3], e[7]);
+    if (rq.bestS < 0) { inside = true; mag = Math.max(mag, Math.sqrt(rq.best)); }
   }
-  return { d: (bestS >= 0 ? 1 : -1) * Math.sqrt(best), tris };
+  return { d: inside ? -mag : mag, tris };
 }
 
 // ---------- prueba ----------
@@ -202,22 +239,36 @@ function testFile(file, samples = 3000, flip = false) {
     visitSum += g.visits;
     cTris += cl.tris;
     moduleDiff = Math.max(moduleDiff, Math.abs(sd(p[0], p[1], p[2]) - g.d));
-    maxErr = Math.max(maxErr, Math.abs(Math.abs(g.d) - Math.abs(t)));
+    // Piezas que se cruzan: la fuerza bruta mide hasta las caras enterradas. Afuera tiene que dar igual;
+    // adentro el resultado puede ser mayor (más cerca del borde real de la unión), nunca menor
+    if (E.pieceCount > 0 && t < 0) maxErr = Math.max(maxErr, Math.max(0, Math.abs(t) - Math.abs(g.d)));
+    else maxErr = Math.max(maxErr, Math.abs(Math.abs(g.d) - Math.abs(t)));
     if (Math.sign(g.d) !== Math.sign(t) && Math.abs(t) > 1e-6 * size) signErr++;
-    cMaxErr = Math.max(cMaxErr, Math.abs(Math.abs(cl.d) - Math.abs(t)));
+    if (E.pieceCount > 0 && t < 0) cMaxErr = Math.max(cMaxErr, Math.max(0, Math.abs(t) - Math.abs(cl.d)), Math.abs(cl.d - g.d));
+    else cMaxErr = Math.max(cMaxErr, Math.abs(Math.abs(cl.d) - Math.abs(t)));
     if (Math.sign(cl.d) !== Math.sign(t) && Math.abs(t) > 1e-6 * size) cSignErr++;
   }
-  console.log(`${label}${flip ? ' (invertida, flipped=' + E.flipped + ')' : ''}${E.parts > 1 ? ` (${E.parts} piezas, ${E.flippedParts} dadas vuelta)` : ''}: ${E.triCount} tris, ${E.vertexCount} vértices, ${E.nodeCount} nodos, profundidad ${E.depth}, textura ${E.width}x${E.height}, ` +
+  // 1-Lipschitz (lo que hace seguro al raymarching): |f(a) - f(b)| <= |a - b| en pares cercanos
+  let lipWorst = 0;
+  if (E.pieceCount > 0) {
+    for (let i = 0; i < 4000; i++) {
+      const a = [0, 1, 2].map(c => f32(mn[c] + rand() * (mx[c] - mn[c])));
+      const b = a.map(v => f32(v + (rand() - 0.5) * 0.02 * size));
+      const dab = Math.hypot(...sub(a, b));
+      if (dab > 0) lipWorst = Math.max(lipWorst, Math.abs(sd(...a) - sd(...b)) / dab);
+    }
+  }
+  console.log(`${label}${flip ? ' (invertida, flipped=' + E.flipped + ')' : ''}${E.parts > 1 ? ` (${E.parts} piezas, ${E.flippedParts} dadas vuelta${E.pieceCount ? `, ${E.pieceCount} se cruzan, pendiente máx. ${lipWorst.toFixed(4)}` : ''})` : ''}: ${E.triCount} tris, ${E.vertexCount} vértices, ${E.nodeCount} nodos, profundidad ${E.depth}, textura ${E.width}x${E.height}, ` +
     `aristas abiertas ${E.openEdges}, no-manifold ${E.nonManifoldEdges}, armado ${ms} ms`);
   console.log(`   ${samples} puntos (${nearCount} cerca de la superficie): error máx |d| ${(maxErr / size).toExponential(2)} del tamaño, ` +
     `signos distintos ${signErr}, nodos visitados en promedio ${(visitSum / samples).toFixed(1)}, módulo vs réplica GLSL ${moduleDiff.toExponential(1)}`);
   console.log(`   GLSL completo por clusters: ${M.clusters.length / 8} clusters, ${M.vertices.length / 3} vértices, ` +
     `error máx ${(cMaxErr / size).toExponential(2)}, signos distintos ${cSignErr}, triángulos evaluados en promedio ${(cTris / samples).toFixed(0)} de ${E.triCount}`);
-  return signErr === 0 && maxErr / size < 1e-5 && moduleDiff < 1e-9 * size && cSignErr === 0 && cMaxErr / size < 1e-5;
+  return signErr === 0 && maxErr / size < 1e-5 && moduleDiff < 1e-9 * size && cSignErr === 0 && cMaxErr / size < 1e-5 && lipWorst <= 1 + 1e-4;
 }
 
 const files = process.argv.slice(2);
-const list = files.length ? files : ['samples/chef_hat.obj', 'samples/blob-organic.obj', 'samples/torus-lowpoly.obj', 'samples/l-shape.obj'];
+const list = files.length ? files : ['samples/chef_hat.obj', 'samples/blob-organic.obj', 'samples/torus-lowpoly.obj', 'samples/l-shape.obj', 'samples/piezas-cruzadas.obj'];
 let ok = true;
 for (const f of list) ok = testFile(path.resolve(f)) && ok;
 if (!files.length) ok = testFile(path.resolve('samples/chef_hat.obj'), 3000, true) && ok;
