@@ -12,7 +12,7 @@ const vm = require('vm');
 // Cargar el módulo ES como script (sin 'export')
 const src = fs.readFileSync(path.join(__dirname, '../js/mesh-exact-data.js'), 'utf8').replace(/^export /gm, '');
 const ctx = {};
-vm.runInNewContext(src + '\nthis.buildExactData = buildExactData; this.createSignedDistance = createSignedDistance; this.buildClusteredMesh = buildClusteredMesh; this.buildSymmetricClusterMesh = buildSymmetricClusterMesh; this.foldSymmetry = foldSymmetry; this.exactVertTexel = exactVertTexel; this.W = MESH_DATA_WIDTH; this.STACK = MESH_STACK_SIZE;', ctx);
+vm.runInNewContext(src + '\nthis.buildExactData = buildExactData; this.createSignedDistance = createSignedDistance; this.buildClusteredMesh = buildClusteredMesh; this.buildSymmetricClusterMesh = buildSymmetricClusterMesh; this.buildInstancedClusterMesh = buildInstancedClusterMesh; this.foldSymmetry = foldSymmetry; this.exactVertTexel = exactVertTexel; this.W = MESH_DATA_WIDTH; this.STACK = MESH_STACK_SIZE;', ctx);
 
 function parseObj(text) {
   const V = [], out = [];
@@ -495,6 +495,100 @@ if (!files.length) {
   ok = testSymmetry(path.resolve('samples/torus-lowpoly.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/l-shape.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/chef_hat.obj'), false) && ok;
+}
+
+// ---------- instancias (generateMeshClusterFunction con info.instances) ----------
+// Réplica del GLSL: copias en forma cíclica desde la de la celda de p; cada una, si su caja puede
+// mejorar el resultado, lleva p a su marco (Rᵀ (p - t)) y barre los clusters de su prototipo.
+// Resultado = mínimo de las distancias con signo de las copias (unión).
+function instancedSdf(I, p) {
+  const M = I.cluster, L = I.instances.list, NI = L.length;
+  const G = M.startGrid;
+  const g = [0, 1, 2].map(k => {
+    const inv = M.startMax[k] > M.startMin[k] ? G / (M.startMax[k] - M.startMin[k]) : 0;
+    return Math.min(G - 1, Math.max(0, Math.floor((p[k] - M.startMin[k]) * inv)));
+  });
+  const s0 = I.instances.startInstance[g[0] + G * (g[1] + G * g[2])];
+  let res = 1e20, tris = 0;
+  for (let j = 0; j < NI; j++) {
+    const it = L[(s0 + j) % NI];
+    const q = [0, 1, 2].map(c => Math.max(it.min[c] - p[c], 0, p[c] - it.max[c]));
+    const bd2 = dot(q, q);
+    if (bd2 > 0 && (res <= 0 || bd2 > res * res)) continue;
+    const d = sub(p, it.t);
+    const pl = [0, 1, 2].map(c => it.R[c] * d[0] + it.R[3 + c] * d[1] + it.R[6 + c] * d[2]); // Rᵀ d
+    const r = clusterSweep(M, pl, it.c0, it.c0, it.cn);
+    tris += r.tris;
+    res = Math.min(res, (r.bestS >= 0 ? 1 : -1) * Math.sqrt(r.best));
+  }
+  return { d: res, tris };
+}
+function clusterSweep(M, p, from, first, len) {
+  const C = M.clusters, Vv = M.vertices, Nn = M.vertexNormals, T = M.triangles;
+  let best = 1e20, bestS = 0, tris = 0;
+  for (let j = 0; j < len; j++) {
+    const c = first + (from - first + j) % len;
+    const o = 8 * c;
+    const q = [0, 1, 2].map(i => Math.max(C[o + i] - p[i], 0, p[i] - C[o + 4 + i]));
+    if (dot(q, q) > best * 1.0001 + 1e-12) continue;
+    const start = Math.round(C[o + 3]), count = Math.round(C[o + 7]);
+    for (let t = 0; t < count; t++) {
+      tris++;
+      const id = [T[3 * (start + t)], T[3 * (start + t) + 1], T[3 * (start + t) + 2]];
+      const P = id.map(i => [Vv[3 * i], Vv[3 * i + 1], Vv[3 * i + 2]]);
+      const [cp, feat] = closestPtTri(p, P[0], P[1], P[2]);
+      const v = sub(p, cp), d2 = dot(v, v);
+      let n;
+      if (feat >= 1 && feat <= 3) { const i = id[feat - 1]; n = [Nn[3 * i], Nn[3 * i + 1], Nn[3 * i + 2]]; }
+      else { n = cross(sub(P[1], P[0]), sub(P[2], P[0])); n = mul(n, 1 / Math.hypot(...n)); }
+      const sv = dot(v, n);
+      if (d2 < best - tieTol(best)) { best = d2; bestS = sv; }
+      else if (d2 <= best + tieTol(best)) { if (Math.abs(sv) > Math.abs(bestS)) bestS = sv; best = Math.min(best, d2); }
+    }
+  }
+  return { best, bestS, tris };
+}
+function testInstances(file) {
+  const pos = parseObj(fs.readFileSync(file, 'utf8'));
+  const t0 = Date.now();
+  const I = ctx.buildInstancedClusterMesh(pos, 16);
+  const ms = Date.now() - t0;
+  if (!I) { console.log(path.basename(file) + ' instancias: no se detectaron'); return false; }
+  const S = I.instances;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { mn[c] = Math.min(mn[c], pos[i + c]); mx[c] = Math.max(mx[c], pos[i + c]); }
+  const size = S.size;
+  let maxOut = 0, inLow = 0, signs = 0, tris = 0, lip = 0;
+  const N = 3000;
+  const pts = [];
+  for (let i = 0; i < N; i++) {
+    let p;
+    if (i % 2) { const o = 9 * Math.floor(rand() * (pos.length / 9)); p = [0, 1, 2].map(c => pos[o + c] + (rand() - 0.5) * 0.04 * size); }
+    else p = [0, 1, 2].map(c => mn[c] - 0.05 * size + rand() * (mx[c] - mn[c] + 0.1 * size));
+    p = p.map(f32);
+    const r = instancedSdf(I, p), t = bruteSdf(pos, p);
+    tris += r.tris;
+    pts.push([p, r.d]);
+    if (Math.sign(r.d) !== Math.sign(t) && Math.abs(t) > 1e-5 * size) signs++;
+    if (t > 0) maxOut = Math.max(maxOut, Math.abs(r.d - t));
+    else inLow = Math.max(inLow, Math.abs(t) - Math.abs(r.d)); // adentro: nunca menor que la fuerza bruta
+  }
+  for (let i = 0; i + 1 < pts.length; i += 2) {
+    const [a, da] = pts[i], b = a.map(v => f32(v + (rand() - 0.5) * 0.02 * size));
+    const db = instancedSdf(I, b).d, dab = Math.hypot(...sub(a, b));
+    if (dab > 0) lip = Math.max(lip, Math.abs(da - db) / dab);
+  }
+  console.log(`${path.basename(file)} instancias: ${S.list.length} copias de ${S.prototypes} piezas, ${S.uniqueTriangles} de ${S.totalTriangles} triángulos, ajuste máx. ${(S.maxErr / size).toExponential(1)} del tamaño, armado ${ms} ms`);
+  console.log(`   ${N} puntos: error afuera ${(maxOut / size).toExponential(1)}, adentro menor que la fuerza bruta ${(inLow / size).toExponential(1)}, signos distintos ${signs}, pendiente máx. ${lip.toFixed(4)}, triángulos evaluados en promedio ${(tris / N).toFixed(0)}`);
+  // ajuste de 1e-6 del tamaño: la geometría de las copias se mueve a lo sumo eso
+  return signs === 0 && maxOut / size < 1e-5 && inLow / size < 1e-5 && lip <= 1 + 1e-3;
+}
+if (!files.length) {
+  ok = testInstances(path.resolve('samples/instancias.obj')) && ok;
+  // Sin copias: no tiene que proponer instancias
+  const none = ['samples/chef_hat.obj', 'samples/piezas-cruzadas.obj'].filter(f => ctx.buildInstancedClusterMesh(parseObj(fs.readFileSync(path.resolve(f), 'utf8')), 16));
+  console.log('sin instancias donde no hay copias: ' + (none.length ? 'FALLÓ en ' + none.join(', ') : 'ok'));
+  ok = !none.length && ok;
 }
 console.log(ok ? 'OK' : 'FALLÓ');
 process.exit(ok ? 0 : 1);

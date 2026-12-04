@@ -38,10 +38,15 @@
       </button>
       <button id="btnImportMesh" class="btn" title="Importar malla GLB / OBJ / STL (también podés arrastrarla al viewport)">⬆ Importar Malla</button>
       <input id="meshFileInput" type="file" accept=".glb,.obj,.stl" multiple hidden />
+      <button id="btnSaveProject" class="btn" title="Guardar el proyecto: escena + mallas importadas (con su red neuronal si está entrenada) en un archivo .sdfproj (Ctrl+S)">💾 Guardar</button>
+      <button id="btnOpenProject" class="btn" title="Abrir un proyecto .sdfproj: reemplaza la escena y las mallas (Ctrl+O)">📂 Abrir</button>
+      <input id="projectFileInput" type="file" accept=".sdfproj,.json" hidden />
     </div>
 
     <!-- Herramientas de Transformación 3D & Tiempo -->
     <div class="toolbar-group">
+      <button id="btnUndo" class="btn" title="Deshacer (Ctrl+Z)" disabled>↶</button>
+      <button id="btnRedo" class="btn" title="Rehacer (Ctrl+Shift+Z o Ctrl+Y)" disabled>↷</button>
       <button id="btnToolMove" class="btn active" title="Mover Forma en 3D (Atajo: G / W)">✥ Mover</button>
       <button id="btnToolRotate" class="btn" title="Rotar Forma en 3D (Atajo: R / E)">↻ Rotar</button>
       <button id="btnToolScale" class="btn" title="Escalar Forma en 3D (Atajo: S)">⤢ Escalar</button>
@@ -159,11 +164,15 @@
   <script src="js/primitives/cylinders.js"></script>
   <script src="js/primitives/torus-spheres.js"></script>
   <script src="js/primitives/polyhedra.js"></script>
+  <script src="js/shader-mesh.js"></script>
   <script src="js/shader-generator.js"></script>
   <script src="js/renderer.js"></script>
   <script src="js/exporter.js"></script>
   <script src="js/mesh-store.js"></script>
   <script src="js/sdf-baker.js"></script>
+  <script src="js/ui-rows.js"></script>
+  <script src="js/project-file.js"></script>
+  <script src="js/full-glsl-export.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

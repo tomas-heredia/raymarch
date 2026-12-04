@@ -8,6 +8,10 @@ window.SDFApp = (function () {
   const Renderer = window.SDFRenderer;
   const Exporter = window.SDFExporter;
   const MeshStore = window.SDFMeshStore;
+  const ProjectFile = window.SDFProjectFile;
+  const FullGLSL = window.SDFFullGLSL;
+  const { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, symmetryForExport } = FullGLSL;
+  const { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } = window.SDFUI;
 
   const presets = getPresets();
   let scene = JSON.parse(JSON.stringify(presets.base_user));
@@ -75,6 +79,8 @@ window.SDFApp = (function () {
     renderLeftPanel();
     renderInspector();
     recompileSceneShader();
+    commitHistory(); // estado inicial: el primer "deshacer" vuelve acá
+    setupHistoryAndProject();
 
     // Start render loop
     function animate() {
@@ -102,7 +108,161 @@ window.SDFApp = (function () {
     }, 250);
   }
 
+  // --------------------------------------------------------------------------
+  // Deshacer / rehacer (Ctrl+Z, Ctrl+Shift+Z o Ctrl+Y). Toda mutación de la escena termina en
+  // recompileSceneShader(): ahí se agenda una foto de la escena, que se toma cuando pasan
+  // HISTORY_IDLE_MS sin cambios (arrastrar un slider o el gizmo queda como un solo paso). La cámara no
+  // entra (deshacer no la mueve). Las mallas importadas tampoco: viven fuera de la escena (MeshStore).
+  // --------------------------------------------------------------------------
+  const HISTORY_MAX = 200;
+  const HISTORY_IDLE_MS = 400;
+  let history = [];
+  let historyIndex = -1;
+  let historyTimer = null;
+  let restoringHistory = false;
+
+  function sceneSnapshot() {
+    const g = scene.globals;
+    return JSON.stringify(scene, function (key, value) { return key === 'camera' && this === g ? undefined : value; });
+  }
+
+  function commitHistory() {
+    clearTimeout(historyTimer);
+    historyTimer = null;
+    const s = sceneSnapshot();
+    if (history[historyIndex] === s) return;
+    history.splice(historyIndex + 1);
+    history.push(s);
+    if (history.length > HISTORY_MAX) history.shift();
+    historyIndex = history.length - 1;
+    updateHistoryButtons();
+  }
+
+  function scheduleHistoryCommit() {
+    clearTimeout(historyTimer);
+    historyTimer = setTimeout(commitHistory, HISTORY_IDLE_MS);
+  }
+
+  function resetHistory() {
+    history = [];
+    historyIndex = -1;
+    commitHistory();
+  }
+
+  function restoreHistory(index) {
+    const camera = scene.globals.camera;
+    historyIndex = index;
+    scene = JSON.parse(history[index]);
+    scene.globals.camera = camera;
+    if (!scene.nodes.some(n => n.id === selectedNodeId)) selectedNodeId = scene.nodes[scene.nodes.length - 1]?.id || null;
+    restoringHistory = true;
+    try {
+      renderLeftPanel();
+      renderInspector();
+      recompileSceneShader();
+    } finally {
+      restoringHistory = false;
+    }
+    updateHistoryButtons();
+  }
+
+  function undo() {
+    if (historyTimer) commitHistory(); // un cambio todavía sin foto: primero se guarda
+    if (historyIndex > 0) restoreHistory(historyIndex - 1);
+  }
+
+  function redo() {
+    if (historyTimer) commitHistory(); // un cambio nuevo descarta lo que se podía rehacer
+    if (historyIndex < history.length - 1) restoreHistory(historyIndex + 1);
+  }
+
+  function updateHistoryButtons() {
+    const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo');
+    if (u) u.disabled = historyIndex <= 0 && !historyTimer;
+    if (r) r.disabled = historyIndex >= history.length - 1;
+  }
+
+  // --------------------------------------------------------------------------
+  // Proyecto (.sdfproj): la escena completa (cámara incluida) + las mallas importadas con sus datos
+  // del archivo, sus ajustes y la red neuronal si está entrenada. El SDF no se guarda: se vuelve a
+  // hornear al abrir (segundos). Los arrays tipados van en base64 ({ __typed, b64 }).
+  // --------------------------------------------------------------------------
+  function saveProject() {
+    if (historyTimer) commitHistory();
+    const project = {
+      format: ProjectFile.FORMAT,
+      version: ProjectFile.VERSION,
+      scene,
+      meshes: MeshStore.list().map(m => MeshStore.serialize(m.id))
+    };
+    const json = ProjectFile.encode(project);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'escena.sdfproj';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const n = project.meshes.length;
+    showToast(`Proyecto guardado (${formatBytes(json.length)}${n ? `, ${n} ${n === 1 ? 'malla' : 'mallas'}` : ''}).`, 'ok');
+  }
+
+  async function openProject(file) {
+    let project;
+    try {
+      project = ProjectFile.decode(await file.text());
+    } catch (err) {
+      showToast(`No se pudo abrir "${file.name}": ${err.message}.`, 'error', 9000);
+      return;
+    }
+    // Reemplaza todo: las mallas actuales se quitan y entran las del proyecto (con sus mismos ids,
+    // así los nodos de la escena las encuentran). Cada una se vuelve a hornear.
+    MeshStore.list().forEach(m => removeMesh(m.id));
+    const failed = [];
+    for (const entry of project.meshes || []) {
+      try {
+        if (!entry || !entry.data || !(entry.data.positions instanceof Float32Array)) throw new Error('sin triángulos');
+        const mesh = MeshStore.add(entry.data, entry.saved);
+        if (mesh.texture) Renderer.uploadMeshTexture(mesh.id, mesh.texture);
+      } catch (err) {
+        failed.push(`${entry && entry.data && entry.data.name || '?'} (${err.message})`);
+      }
+    }
+    scene = project.scene;
+    selectedMeshId = null;
+    selectNode(scene.nodes[scene.nodes.length - 1]?.id || null);
+    manualEditMode = false;
+    const chk = document.getElementById('manualShaderToggle');
+    if (chk) chk.checked = false;
+    switchLeftTab('hierarchy');
+    renderInspector();
+    recompileSceneShader();
+    resetHistory();
+    const n = (project.meshes || []).length - failed.length;
+    showToast(failed.length ? `Proyecto abierto, pero no se pudieron cargar: ${failed.join(', ')}.`
+      : `Proyecto "${file.name}" abierto${n ? ` (${n} ${n === 1 ? 'malla' : 'mallas'}: se están horneando)` : ''}.`, failed.length ? 'warn' : 'ok', 6000);
+  }
+
+  function setupHistoryAndProject() {
+    document.getElementById('btnUndo')?.addEventListener('click', undo);
+    document.getElementById('btnRedo')?.addEventListener('click', redo);
+    document.getElementById('btnSaveProject')?.addEventListener('click', saveProject);
+    const input = document.getElementById('projectFileInput');
+    document.getElementById('btnOpenProject')?.addEventListener('click', () => input?.click());
+    input?.addEventListener('change', () => {
+      if (input.files[0]) openProject(input.files[0]);
+      input.value = '';
+    });
+    updateHistoryButtons();
+  }
+
   function recompileSceneShader( updateTextarea = true ) {
+    if (!restoringHistory) {
+      scheduleHistoryCommit();
+      updateHistoryButtons();
+    }
     if (!manualEditMode) {
       const meshes = getMeshShaderInfos();
       currentShaderCode = generateMasterShader(scene, { meshes });
@@ -273,6 +433,14 @@ window.SDFApp = (function () {
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+        else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+        else if (k === 's') { e.preventDefault(); saveProject(); }
+        else if (k === 'o') { e.preventDefault(); document.getElementById('projectFileInput')?.click(); }
+        return;
+      }
       if (e.key === 'g' || e.key === 'w') setTool('translate');
       if (e.key === 'r' || e.key === 'e') setTool('rotate');
       if (e.key === 's') setTool('scale');
@@ -523,7 +691,8 @@ window.SDFApp = (function () {
           exact: result.exact,
           cluster: result.cluster,
           clusterVariants: result.clusterVariants,
-          symmetric: result.symmetric
+          symmetric: result.symmetric,
+          instanced: result.instanced
         });
       },
       onError: message => {
@@ -645,83 +814,63 @@ window.SDFApp = (function () {
     return infos;
   }
 
-  // --------------------------------------------------------------------------
-  // "GLSL completo": el shader de la escena sin texturas. Calidad primero: cada malla va como sus
-  // triángulos exactos si entran en el límite de compilación; si no, como su red neuronal
-  // (aproximada) si está entrenada; si no, no se exporta.
-  //  - Malla cerrada: clusters + pseudo-normales (sdf.cluster del worker), ~40 triángulos por evaluación.
-  //  - Malla abierta: winding number sobre todos los triángulos (más lento, límite más bajo).
-  // Los límites vienen de tools/compile-bench.html (Chrome/D3D11); ver CLAUDE.md.
-  // --------------------------------------------------------------------------
-  const FULL_GLSL_WARN_TRIANGLES = 300;
-  const FULL_GLSL_MAX_TRIANGLES = 1000;         // malla abierta (winding sobre todos: ~5 ms de compilación por triángulo)
-  // Malla cerrada (clusters), medido en Chrome/D3D11 (2026-11-30): 1024 tris -> 9 s de compilación,
-  // 1320 (chef_hat) -> 14 s, 2048 -> 28 s (crece más que lineal); ~220 ms por frame a 1080p con chef_hat.
-  const FULL_GLSL_MAX_CLUSTER_TRIANGLES = 2048;
+  // "GLSL completo" (js/full-glsl-export.js): { code, msg, kind }, o null si no se puede (ya avisó por qué)
+  function buildFullGLSL() {
+    const r = FullGLSL.buildFullGLSL(scene, getMeshShaderInfos(), { manualEditMode });
+    if (r.error) { showToast(r.error, 'error', 9000); return null; }
+    return r;
+  }
 
-  // ¿El "GLSL completo" de esta malla va plegado por simetría? 'auto': solo si el error medido es
-  // despreciable (malla simétrica de verdad: idéntico); con error real, solo si el usuario lo activa.
-  const SYMMETRY_EXACT_REL = 1e-5;
-  const SYMMETRY_COLOR_MAX = 2 / 255;
-  function symmetryForExport(mesh) {
-    const sy = mesh.sdf.status === 'ready' ? mesh.sdf.symmetric : null;
-    if (!sy || mesh.symmetryExport === 'off') return null;
-    if (mesh.symmetryExport === 'on') return sy;
-    // Con colores del archivo, también los colores tienen que ser simétricos (diferencia < 2/255)
-    const colorsOk = mesh.colorMode !== 'file' || sy.symmetry.colorErr === null || sy.symmetry.colorErr <= SYMMETRY_COLOR_MAX;
-    if (colorsOk && sy.symmetry.maxErr <= SYMMETRY_EXACT_REL * sy.symmetry.size) return sy;
-    return null;
+  // Compila el "GLSL completo" en un contexto WebGL1 aparte (como el editor de destino) y mide cuánto
+  // tarda en ESTA máquina. Con KHR_parallel_shader_compile se espera sin bloquear la página; sin la
+  // extensión, la página queda congelada mientras compila. El resultado queda en lastCompileMeasure.
+  let lastCompileMeasure = null; // { ms, bytes, ok, error, at }
+  let measuringCompile = false;
+  async function measureFullGLSLCompile() {
+    if (measuringCompile) return;
+    const built = buildFullGLSL();
+    if (!built) return;
+    measuringCompile = true;
+    renderInspector();
+    showToast(`Compilando el GLSL completo (${formatBytes(built.code.length)}) para medir…`, 'info', 0);
+    await new Promise(r => setTimeout(r, 50)); // que se vea el aviso antes de una posible espera
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const gl = canvas.getContext('webgl');
+    let result;
+    try {
+      if (!gl) throw new Error('no hay WebGL1');
+      const par = gl.getExtension('KHR_parallel_shader_compile');
+      const t0 = performance.now();
+      const vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }');
+      gl.compileShader(vs);
+      const fs = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(fs, built.code);
+      gl.compileShader(fs);
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (par) while (!gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) await new Promise(r => setTimeout(r, 25));
+      const ok = gl.getProgramParameter(prog, gl.LINK_STATUS);
+      const ms = performance.now() - t0;
+      result = { ms, bytes: built.code.length, ok, error: ok ? null : (gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(prog) || '').slice(0, 300), at: Date.now() };
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch (err) {
+      result = { ms: 0, bytes: built.code.length, ok: false, error: err.message, at: Date.now() };
+    }
+    measuringCompile = false;
+    lastCompileMeasure = result;
+    renderInspector();
+    showToast(result.ok ? `GLSL completo: compila en ${(result.ms / 1000).toFixed(1)} s en esta máquina (${formatBytes(result.bytes)}).`
+      : `El GLSL completo no compiló: ${result.error}`, result.ok ? 'ok' : 'error', result.ok ? 6000 : 12000);
   }
 
   function exportFullGLSL() {
-    const usedIds = [...new Set(scene.nodes.filter(n => n.enabled && n.type === 'mesh').map(n => n.meshId))];
-    const infos = getMeshShaderInfos();
-    const counts = [];   // mallas como triángulos
-    const neurals = [];  // mallas como red
-    const tooBig = [];
-    for (const id of usedIds) {
-      const mesh = MeshStore.get(id);
-      if (!mesh) continue; // malla quitada: el generador emite 1000.0
-      const sym = symmetryForExport(mesh);
-      // Normales y/o colores del archivo: la variante con los vértices partidos (más código, misma distancia)
-      const vkey = (mesh.shading === 'file' ? 'n' : '') + (mesh.colorMode === 'file' ? 'c' : '');
-      const pick = (base, variants) => (vkey && variants && variants[vkey]) || base;
-      const cl = sym ? pick(sym.cluster, sym.variants) : mesh.sdf.status === 'ready' ? pick(mesh.sdf.cluster, mesh.sdf.clusterVariants) : null;
-      const closed = cl && !cl.openEdges && !cl.nonManifoldEdges;
-      const n = closed ? cl.triangles.length / 3 : ShaderGenerator.countMeshTriangles(MeshStore.getLocalPositions(id));
-      const max = closed ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
-      if (n <= max) {
-        infos[id].neural = null; // exacta antes que la red
-        if (closed) infos[id].clusterMesh = cl;
-        if (sym) infos[id].symmetry = sym.symmetry;
-        else infos[id].triangles = MeshStore.getLocalPositions(id); // origen en el centro del bbox, como sdMesh_<id>
-        counts.push({ name: mesh.name, n, closed, sym: sym && sym.symmetry });
-      } else if (mesh.neural.status === 'ready') {
-        neurals.push(mesh);
-      } else {
-        tooBig.push({ name: mesh.name, n, max });
-      }
-    }
-
-    if (tooBig.length) {
-      showToast(`No se exporta: ${tooBig.map(c => `'${c.name}' tiene ${formatCount(c.n)} triángulos (máximo ${formatCount(c.max)} exactos)`).join(', ')}. Entrená su red neuronal (sección 5 de la malla): se exporta aproximada.`, 'error', 9000);
-      return;
-    }
-
-    const code = generateMasterShader(scene, { meshes: infos, meshMode: 'export' });
-    const total = counts.reduce((s, c) => s + c.n, 0);
-    const notes = [];
-    if (neurals.length) notes.push(`${neurals.map(m => `'${m.name}'`).join(', ')} como red neuronal (aproximada: tiene más triángulos de los que entran exactos)`);
-    const approxSym = counts.some(c => c.sym && c.sym.maxErr > SYMMETRY_EXACT_REL * c.sym.size);
-    if (counts.length) notes.push(`${counts.length === 1 ? 'malla' : 'mallas'} como ${formatCount(total)} triángulos${approxSym ? '' : ' exactos'}`);
-    for (const c of counts.filter(c => c.sym)) {
-      const S = c.sym, exact = S.maxErr <= SYMMETRY_EXACT_REL * S.size;
-      notes.push(`'${c.name}' plegada por simetría (${S.copies} copias: ${formatCount(S.keptTriangles)} de ${formatCount(S.totalTriangles)} triángulos)${exact ? '' : `, error máx. ${(100 * S.maxErr / S.size).toFixed(2)} % del tamaño`}`);
-    }
-    if (counts.some(c => !c.closed)) notes.push('alguna malla no es cerrada: se usa el winding number sobre todos los triángulos (más lento)');
-    if (total > FULL_GLSL_WARN_TRIANGLES) notes.push(`puede tardar ${total > 1500 ? 'medio minuto' : total > 800 ? 'unos 10-15 s' : 'varios segundos'} en compilar`);
-    if (manualEditMode) notes.push('ojo: se generó desde la escena, sin tus cambios de Edición Manual');
-
+    const built = buildFullGLSL();
+    if (!built) return;
+    const { code, msg, kind } = built;
     const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -732,8 +881,6 @@ window.SDFApp = (function () {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 
-    const kind = total > FULL_GLSL_WARN_TRIANGLES || manualEditMode ? 'warn' : 'ok';
-    const msg = `GLSL completo (GLSL ES 1.00, ${formatBytes(code.length)})${notes.length ? ': ' + notes.join(' · ') : ''}`;
     // El aviso no espera al portapapeles (puede tardar o quedar pendiente de un permiso).
     showToast(`${msg}. Descargado.`, kind, 5000);
     navigator.clipboard.writeText(code)
@@ -825,28 +972,6 @@ window.SDFApp = (function () {
     if (s.status === 'ready') return `<span class="badge badge-op-union">SDF ${s.dims.join('×')}</span>`;
     if (s.status === 'error') return '<span class="badge badge-op-subtraction">SDF ERROR</span>';
     return `<span class="badge badge-rep">SDF <span data-sdf-progress-text="${mesh.id}">${Math.round((s.progress || 0) * 100)}%</span></span>`;
-  }
-
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
-  function formatCount(n) {
-    return Number(n).toLocaleString('es-AR');
-  }
-
-  function formatBytes(b) {
-    if (b >= 1048576) return `${(b / 1048576).toFixed(1)} MB`;
-    if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
-    return `${b} B`;
-  }
-
-  function fmtLen(v) {
-    return String(Number(Number(v).toFixed(Math.abs(v) >= 100 ? 1 : 3)));
-  }
-
-  function fmtVec(v) {
-    return `(${fmtLen(v.x)}, ${fmtLen(v.y)}, ${fmtLen(v.z)})`;
   }
 
   // ==========================================================================
@@ -1836,7 +1961,15 @@ window.SDFApp = (function () {
           { value: 'file', label: 'Del archivo (materiales / vértices)' },
           { value: 'node', label: 'Del nodo (Color Principal)' }
         ], v => MeshStore.setColorMode(mesh.id, v))] : []),
-        ...(mesh.texture ? [buildInfoRow('Textura', `${mesh.texture.width} × ${mesh.texture.height}${mesh.texture.layers > 1 ? ` · ${mesh.texture.layers} capas` : ''} · solo en el editor (el GLSL completo la toma en los vértices)`)] : []),
+        ...(mesh.texture ? [
+          buildInfoRow('Textura', `${mesh.texture.width} × ${mesh.texture.height}${mesh.texture.layers > 1 ? ` · ${mesh.texture.layers} capas` : ''}`),
+          buildSelectRow('Textura en "⬇ GLSL completo"', String(mesh.textureExport), [
+            { value: '0', label: 'No: colores muestreados en los vértices' },
+            { value: '16', label: 'Reducida a 16 × 16 por capa (~+1 s de compilación por capa)' },
+            { value: '32', label: 'Reducida a 32 × 32 por capa (~+4 s por capa)' },
+            { value: '64', label: 'Reducida a 64 × 64 por capa (~+16 s por capa: probá antes con 32)' }
+          ], v => MeshStore.setTextureExport(mesh.id, v))
+        ] : []),
         buildInfoRow('Grilla', `${s.dims.join(' × ')} vóxeles`),
         buildInfoRow('Vóxel', fmtLen(s.voxel))
       );
@@ -1910,6 +2043,32 @@ window.SDFApp = (function () {
         ? 'La malla es simétrica: el GLSL guarda una sola cuña y pliega el espacio, con el mismo resultado.'
         : 'La malla es casi simétrica: con la simetría el GLSL guarda una sola cuña (mucho menos código), pero las partes que no se repiten exactas toman la forma de la cuña guardada.';
       sdfRows.push(sh);
+    }
+    if (s.status === 'ready' && s.instanced) {
+      const S = s.instanced.instances;
+      const blocked = mesh.shading === 'file' || mesh.colorMode === 'file';
+      sdfRows.push(
+        buildInfoRow('Piezas repetidas', `${S.list.length} copias de ${S.prototypes} piezas · ${formatCount(S.uniqueTriangles)} de ${formatCount(S.totalTriangles)} triángulos`),
+        buildCheckboxRow('Usar copias en "⬇ GLSL completo" (cada pieza una sola vez)', mesh.instanceExport !== 'off', v => MeshStore.setInstanceExport(mesh.id, v ? 'auto' : 'off'))
+      );
+      const ih = document.createElement('div');
+      ih.className = 'mesh-hint';
+      ih.textContent = blocked
+        ? 'Con sombreado o color "Del archivo" se exportan todos los triángulos (los datos del archivo pueden cambiar entre copias).'
+        : `Las copias son rotaciones y traslaciones exactas de la misma pieza (desvío máx. ${(S.maxErr / S.size).toExponential(0)} del tamaño): mismo resultado con mucho menos código.`;
+      sdfRows.push(ih);
+    }
+    // Cuánto tarda en compilar el "GLSL completo" (toda la escena) en esta máquina
+    const btnMeasure = document.createElement('button');
+    btnMeasure.className = 'btn';
+    btnMeasure.disabled = measuringCompile;
+    btnMeasure.textContent = measuringCompile ? '⏱ Compilando…' : '⏱ Medir compilación del GLSL completo';
+    btnMeasure.title = 'Compila el "⬇ GLSL completo" de la escena en WebGL1, como el editor de destino, y mide cuánto tarda en esta máquina (no descarga nada)';
+    btnMeasure.addEventListener('click', measureFullGLSLCompile);
+    sdfRows.push(btnMeasure);
+    if (lastCompileMeasure) {
+      const L = lastCompileMeasure;
+      sdfRows.push(buildInfoRow('Última medición', L.ok ? `${(L.ms / 1000).toFixed(1)} s · ${formatBytes(L.bytes)} (toda la escena)` : `no compiló (${formatBytes(L.bytes)})`));
     }
     const hint = document.createElement('div');
     hint.className = 'mesh-hint';
@@ -2003,226 +2162,6 @@ window.SDFApp = (function () {
 
   // ==========================================================================
   // UI Control Builders
-  // ==========================================================================
-  function buildInfoRow(label, value) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-    const val = document.createElement('span');
-    val.className = 'control-value';
-    val.textContent = value;
-    row.appendChild(lbl);
-    row.appendChild(val);
-    return row;
-  }
-
-  function buildSection(title, rows) {
-    const sec = document.createElement('div');
-    sec.className = 'inspector-section';
-
-    const head = document.createElement('div');
-    head.className = 'section-title';
-    head.textContent = title;
-    sec.appendChild(head);
-
-    const body = document.createElement('div');
-    body.className = 'section-content';
-    rows.forEach(r => { if (r) body.appendChild(r); });
-    sec.appendChild(body);
-    return sec;
-  }
-
-  function buildSliderRow(label, value, min, max, step, onChange) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-    lbl.title = label;
-
-    const wrap = document.createElement('div');
-    wrap.className = 'control-inputs';
-
-    const range = document.createElement('input');
-    range.type = 'range';
-    range.min = min;
-    range.max = max;
-    range.step = step;
-    range.value = value;
-
-    const num = document.createElement('input');
-    num.type = 'number';
-    num.className = 'num-input';
-    num.step = step;
-    num.value = value;
-
-    range.addEventListener('input', () => {
-      const v = parseFloat(range.value);
-      num.value = v;
-      onChange(v);
-    });
-
-    num.addEventListener('input', () => {
-      const v = parseFloat(num.value);
-      if (!isNaN(v)) {
-        range.value = v;
-        onChange(v);
-      }
-    });
-
-    wrap.appendChild(range);
-    wrap.appendChild(num);
-    row.appendChild(lbl);
-    row.appendChild(wrap);
-    return row;
-  }
-
-  function buildVec3Row(label, vecObj, step, onChange) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-    lbl.title = label;
-
-    const grid = document.createElement('div');
-    grid.className = 'vec3-grid';
-
-    ['x', 'y', 'z'].forEach(axis => {
-      const field = document.createElement('div');
-      field.className = 'vec3-field';
-
-      const tag = document.createElement('span');
-      tag.className = `vec3-tag tag-${axis}`;
-      tag.textContent = axis.toUpperCase();
-
-      const inp = document.createElement('input');
-      inp.type = 'number';
-      inp.step = step;
-      inp.value = vecObj[axis];
-
-      inp.addEventListener('input', () => {
-        const v = parseFloat(inp.value);
-        if (!isNaN(v)) {
-          vecObj[axis] = v;
-          onChange(vecObj);
-        }
-      });
-
-      field.appendChild(tag);
-      field.appendChild(inp);
-      grid.appendChild(field);
-    });
-
-    row.appendChild(lbl);
-    row.appendChild(grid);
-    return row;
-  }
-
-  function buildTextRow(label, value, onChange) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.className = 'text-input';
-    inp.value = value;
-    inp.addEventListener('input', () => onChange(inp.value));
-
-    row.appendChild(lbl);
-    row.appendChild(inp);
-    return row;
-  }
-
-  function buildSelectRow(label, value, options, onChange) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-
-    const sel = document.createElement('select');
-    sel.className = 'select-input';
-    options.forEach(o => {
-      const opt = document.createElement('option');
-      opt.value = o.value;
-      opt.textContent = o.label;
-      if (o.value === value) opt.selected = true;
-      sel.appendChild(opt);
-    });
-    sel.addEventListener('change', () => onChange(sel.value));
-
-    row.appendChild(lbl);
-    row.appendChild(sel);
-    return row;
-  }
-
-  function buildCheckboxRow(label, checked, onChange) {
-    const row = document.createElement('label');
-    row.className = 'checkbox-row';
-
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.checked = !!checked;
-    chk.addEventListener('change', () => onChange(chk.checked));
-
-    const span = document.createElement('span');
-    span.textContent = label;
-
-    row.appendChild(chk);
-    row.appendChild(span);
-    return row;
-  }
-
-  function buildColorRow(label, value, onChange) {
-    const row = document.createElement('div');
-    row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-
-    const wrap = document.createElement('div');
-    wrap.className = 'control-inputs';
-
-    const col = document.createElement('input');
-    col.type = 'color';
-    col.value = value || '#ff3366';
-
-    const txt = document.createElement('input');
-    txt.type = 'text';
-    txt.className = 'text-input';
-    txt.style.fontFamily = 'var(--font-code)';
-    txt.value = value || '#ff3366';
-
-    col.addEventListener('input', () => {
-      txt.value = col.value;
-      onChange(col.value);
-    });
-
-    txt.addEventListener('change', () => {
-      if (/^#[0-9a-fA-F]{6}$/.test(txt.value)) {
-        col.value = txt.value;
-        onChange(txt.value);
-      }
-    });
-
-    wrap.appendChild(col);
-    wrap.appendChild(txt);
-    row.appendChild(lbl);
-    row.appendChild(wrap);
-    return row;
-  }
-
   window.addEventListener('DOMContentLoaded', init);
 
   return {

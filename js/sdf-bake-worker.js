@@ -24,7 +24,7 @@
 //   min + (x, y, z) * voxel, en coordenadas del editor.
 // ============================================================================
 
-import { buildExactData, createSignedDistance, buildClusteredMesh, buildClusterVariants, buildSymmetricClusterMesh } from './mesh-exact-data.js';
+import { buildExactData, createSignedDistance, buildClusteredMesh, buildClusterVariants, buildSymmetricClusterMesh, buildInstancedClusterMesh } from './mesh-exact-data.js';
 
 // "GLSL completo" exacto: hasta 2048 triángulos por clusters (FULL_GLSL_MAX_CLUSTER_TRIANGLES en app.js).
 // Más grande no se exporta exacta, así que no se arman los clusters (con millones de triángulos son
@@ -81,9 +81,13 @@ function bake({ jobId, positions, normals, colors, tex, resolution, maxTextureSi
   const tris = exact.triCount;
   const cluster = tris <= CLUSTER_MAX_TRIANGLES ? buildClusteredMesh(local, undefined, { closeHoles }) : null;
   // Con normales y/o colores del archivo: más vértices (uno por posición, normal y color)
-  const clusterVariants = cluster ? buildClusterVariants(local, undefined, { cornerNormals: normals, cornerColors: exportColors, closeHoles }) : {};
+  // Con textura, además 't'/'nt': color base + UV por vértice (la textura reducida va en el GLSL)
+  const clusterVariants = cluster ? buildClusterVariants(local, undefined, { cornerNormals: normals, cornerColors: exportColors, closeHoles,
+    texture: tex ? { cornerUVs: tex.uvs, triLayers: tex.triLayers, baseColors: colors } : null }) : {};
   // Versión plegada por simetría (null si no hay): mucho menos código, con el error medido
   const symmetric = tris <= SYMMETRY_MAX_TRIANGLES ? buildSymmetricClusterMesh(local, undefined, { cornerNormals: normals, cornerColors: exportColors, closeHoles }) : null;
+  // Piezas repetidas (copias rígidas): cada pieza distinta una sola vez; null si no hay o no conviene
+  const instanced = tris <= SYMMETRY_MAX_TRIANGLES ? buildInstancedClusterMesh(local) : null;
 
   const [nx, ny, nz] = dims;
   const data = new Float32Array(nx * ny * nz);
@@ -120,6 +124,7 @@ function bake({ jobId, positions, normals, colors, tex, resolution, maxTextureSi
     cluster,
     clusterVariants,
     symmetric,
+    instanced,
     dims,
     min: { x: gmin[0], y: gmin[1], z: gmin[2] },
     voxel,

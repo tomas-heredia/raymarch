@@ -132,6 +132,14 @@ html, body {
   border-color: #3b4866;
 }
 
+.btn:disabled,
+.btn:disabled:hover {
+  opacity: 0.4;
+  cursor: default;
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
 .btn.active {
   background: rgba(0, 245, 212, 0.14);
   border-color: var(--accent-primary);
