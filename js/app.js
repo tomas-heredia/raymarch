@@ -405,8 +405,18 @@ window.SDFApp = (function () {
       });
     });
 
-    // GLSL completo: mallas como triángulos exactos (o red neuronal) dentro del código (GLSL ES 1.00, sin texturas)
+    // GLSL completo: mallas como triángulos exactos (o red neuronal) dentro del código, sin texturas,
+    // en GLSL ES 1.00 o para Shadertoy (GLSL ES 3.00); la elección queda guardada en este navegador
     document.getElementById('btnExportFullGLSL')?.addEventListener('click', exportFullGLSL);
+    const selTarget = document.getElementById('selFullGLSLTarget');
+    if (selTarget) {
+      selTarget.value = fullGLSLTarget;
+      selTarget.addEventListener('change', () => {
+        fullGLSLTarget = FullGLSL.FULL_GLSL_TARGETS[selTarget.value] ? selTarget.value : 'webgl1';
+        try { localStorage.setItem(FULL_GLSL_TARGET_KEY, fullGLSLTarget); } catch (e) { /* sin almacenamiento: solo esta sesión */ }
+        renderInspector();
+      });
+    }
 
     // OUTPUT (.HTML) Export Button
     document.getElementById('btnExportOutput')?.addEventListener('click', () => {
@@ -814,14 +824,20 @@ window.SDFApp = (function () {
     return infos;
   }
 
-  // "GLSL completo" (js/full-glsl-export.js): { code, msg, kind }, o null si no se puede (ya avisó por qué)
+  // Destino del "GLSL completo": 'webgl1' (GLSL ES 1.00) | 'shadertoy' (GLSL ES 3.00)
+  const FULL_GLSL_TARGET_KEY = 'sdfeditor.fullGLSLTarget';
+  let fullGLSLTarget = 'webgl1';
+  try { if (FullGLSL.FULL_GLSL_TARGETS[localStorage.getItem(FULL_GLSL_TARGET_KEY)]) fullGLSLTarget = localStorage.getItem(FULL_GLSL_TARGET_KEY); } catch (e) { /* sin almacenamiento */ }
+
+  // "GLSL completo" (js/full-glsl-export.js): { code, msg, kind, target }, o null si no se puede (ya avisó por qué)
   function buildFullGLSL() {
-    const r = FullGLSL.buildFullGLSL(scene, getMeshShaderInfos(), { manualEditMode });
+    const r = FullGLSL.buildFullGLSL(scene, getMeshShaderInfos(), { manualEditMode, target: fullGLSLTarget });
     if (r.error) { showToast(r.error, 'error', 9000); return null; }
     return r;
   }
 
-  // Compila el "GLSL completo" en un contexto WebGL1 aparte (como el editor de destino) y mide cuánto
+  // Compila el "GLSL completo" en un contexto aparte como el del destino (WebGL1, o WebGL2 envuelto como
+  // lo hace Shadertoy) y mide cuánto
   // tarda en ESTA máquina. Con KHR_parallel_shader_compile se espera sin bloquear la página; sin la
   // extensión, la página queda congelada mientras compila. El resultado queda en lastCompileMeasure.
   let lastCompileMeasure = null; // { ms, bytes, ok, error, at }
@@ -836,17 +852,18 @@ window.SDFApp = (function () {
     await new Promise(r => setTimeout(r, 50)); // que se vea el aviso antes de una posible espera
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
-    const gl = canvas.getContext('webgl');
+    const st = built.target === 'shadertoy';
+    const gl = canvas.getContext(st ? 'webgl2' : 'webgl');
     let result;
     try {
-      if (!gl) throw new Error('no hay WebGL1');
+      if (!gl) throw new Error(st ? 'no hay WebGL2' : 'no hay WebGL1');
       const par = gl.getExtension('KHR_parallel_shader_compile');
       const t0 = performance.now();
       const vs = gl.createShader(gl.VERTEX_SHADER);
-      gl.shaderSource(vs, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }');
+      gl.shaderSource(vs, st ? '#version 300 es\nin vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }' : 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }');
       gl.compileShader(vs);
       const fs = gl.createShader(gl.FRAGMENT_SHADER);
-      gl.shaderSource(fs, built.code);
+      gl.shaderSource(fs, st ? FullGLSL.wrapShadertoy(built.code) : built.code);
       gl.compileShader(fs);
       const prog = gl.createProgram();
       gl.attachShader(prog, vs);
@@ -875,7 +892,7 @@ window.SDFApp = (function () {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sdf-shader-completo.frag';
+    a.download = FullGLSL.FULL_GLSL_TARGETS[built.target].file;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -910,7 +927,7 @@ window.SDFApp = (function () {
     ['Shape keys y esqueleto', 'Se importa la forma base: aplicá las shape keys y la pose del Armature antes de exportar.'],
     ['Objetos chicos', 'Blender exporta en metros (una taza mide 0,1). Usá "Normalizar a 2" en el nodo; si no, "Detalle (det)" es grueso y se pierden aristas.'],
     ['Formato', 'Preferí GLB (binario). STL no guarda normales ni materiales.'],
-    ['GLSL completo', `Exacto hasta ${formatCount(FULL_GLSL_MAX_CLUSTER_TRIANGLES)} triángulos (malla cerrada); más que eso va como red neuronal (aproximada).`]
+    ['GLSL completo', `Exacto hasta ${formatCount(FULL_GLSL_MAX_CLUSTER_TRIANGLES)} triángulos (malla cerrada; en Shadertoy unos 3.000, según el tope de arrays); más que eso va como red neuronal (aproximada).`]
   ];
   function buildBlenderExportGuide() {
     const det = document.createElement('details');
@@ -2063,7 +2080,7 @@ window.SDFApp = (function () {
     btnMeasure.className = 'btn';
     btnMeasure.disabled = measuringCompile;
     btnMeasure.textContent = measuringCompile ? '⏱ Compilando…' : '⏱ Medir compilación del GLSL completo';
-    btnMeasure.title = 'Compila el "⬇ GLSL completo" de la escena en WebGL1, como el editor de destino, y mide cuánto tarda en esta máquina (no descarga nada)';
+    btnMeasure.title = `Compila el "⬇ GLSL completo" de la escena (${FullGLSL.FULL_GLSL_TARGETS[fullGLSLTarget].label}) como lo hace el destino, y mide cuánto tarda en esta máquina (no descarga nada)`;
     btnMeasure.addEventListener('click', measureFullGLSLCompile);
     sdfRows.push(btnMeasure);
     if (lastCompileMeasure) {
@@ -2082,8 +2099,13 @@ window.SDFApp = (function () {
     const nnIntro = document.createElement('div');
     nnIntro.className = 'mesh-hint';
     const clusterMesh = mesh.sdf.status === 'ready' ? mesh.sdf.cluster : null;
-    const exactMax = clusterMesh && !clusterMesh.openEdges && !clusterMesh.nonManifoldEdges ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
-    nnIntro.textContent = mesh.triangleCount > exactMax
+    const closedMesh = clusterMesh && !clusterMesh.openEdges && !clusterMesh.nonManifoldEdges;
+    const exactMax = closedMesh ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
+    // Shadertoy: más de 2048 triángulos también va exacta si sus tablas entran en el tope de arrays
+    const arrayCost = closedMesh && fullGLSLTarget === 'shadertoy' ? window.ShaderMesh.clusterArrayCost(clusterMesh) : Infinity;
+    nnIntro.textContent = mesh.triangleCount > exactMax && arrayCost <= window.ShaderMesh.ARRAY_BUDGET
+      ? `"⬇ GLSL completo" (Shadertoy) exporta esta malla con sus ${formatCount(mesh.triangleCount)} triángulos exactos: sus tablas ocupan ${formatCount(arrayCost)} de ${formatCount(window.ShaderMesh.ARRAY_BUDGET)} vec4. En GLSL ES 1.00 el máximo es ${formatCount(exactMax)}; más que eso va como red neuronal (aproximada).`
+      : mesh.triangleCount > exactMax
       ? `Para "⬇ GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra exacta (máx. ${formatCount(exactMax)}), pero sí como red neuronal (aproximada).`
       : `"⬇ GLSL completo" exporta esta malla con sus triángulos exactos (entra en el máximo de ${formatCount(exactMax)}). La red solo hace falta para mallas más grandes: es aproximada.`;
     nnRows.push(nnIntro);

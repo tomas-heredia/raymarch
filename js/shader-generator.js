@@ -31,6 +31,7 @@ window.ShaderGenerator = (function () {
     fmtColor,
     countMeshTriangles,
     MESH_EXACT_HELPER,
+    ARRAY_BUDGET,
     meshRepresentation,
     usesClusters,
     generateMeshFunction
@@ -310,6 +311,8 @@ window.ShaderGenerator = (function () {
     // options.meshMode: 'grid' (editor: textura 3D, o la red si la malla tiene view 'neural')
     //                 | 'export' (GLSL completo, sin texturas: red neuronal si hay, si no triángulos)
     const meshMode = options.meshMode === 'export' || options.meshMode === 'triangles' ? 'export' : 'grid';
+    // options.target 'shadertoy' (solo "GLSL completo"): GLSL ES 3.00 con mainImage, iTime e iResolution
+    const shadertoy = meshMode === 'export' && options.target === 'shadertoy';
     const meshUniforms = [];
     const usedMeshIds = [...new Set(enabledNodes.filter(n => n.type === 'mesh').map(n => n.meshId))];
     const meshReps = usedMeshIds.map(id => meshRepresentation(meshInfos[id], meshMode));
@@ -360,9 +363,31 @@ window.ShaderGenerator = (function () {
     if (meshMode !== 'export' && [...coloredMeshIds].some(id => meshInfos[id].texture && meshInfos[id].exact && meshInfos[id].exact.uvBase)) {
       funcBlocks.push('// Tamaño de un píxel en el mundo en el punto que se sombrea (lo anota march(); mipmap de las texturas)\nfloat meshPix = 0.0;');
     }
-    usedMeshIds.forEach(meshId => {
+    // Shadertoy (GLSL ES 3.00): las tablas de las mallas van como arrays const mientras la escena
+    // entera entre en ARRAY_BUDGET (lo que compila bien en Windows, ver shader-mesh.js); si no entra,
+    // las mallas más grandes vuelven a los árboles de if hasta que entre.
+    const genMesh = (meshId, tab) => {
       const smoothCos = meshId in smoothCosById ? smoothCosById[meshId] : null;
-      const { uniform, glsl } = generateMeshFunction(meshId, meshInfos[meshId], meshMode, smoothCos, coloredMeshIds.has(meshId), blendById[meshId] || 0);
+      return generateMeshFunction(meshId, meshInfos[meshId], meshMode, smoothCos, coloredMeshIds.has(meshId), blendById[meshId] || 0, tab);
+    };
+    const meshGen = usedMeshIds.map(meshId => {
+      const tab = shadertoy ? { arrays: true, cost: 0 } : null;
+      return { meshId, tab, ...genMesh(meshId, tab) };
+    });
+    if (shadertoy) {
+      let total = meshGen.reduce((sum, m) => sum + m.tab.cost, 0);
+      for (const m of [...meshGen].sort((a, b) => b.tab.cost - a.tab.cost)) {
+        if (total <= ARRAY_BUDGET) break;
+        total -= m.tab.cost;
+        m.tab = { arrays: false, cost: 0 };
+        Object.assign(m, genMesh(m.meshId, m.tab));
+      }
+      if (options.stats) {
+        options.stats.arrayElements = total;
+        options.stats.treeMeshes = meshGen.filter(m => !m.tab.arrays).map(m => m.meshId);
+      }
+    }
+    meshGen.forEach(({ uniform, glsl }) => {
       if (uniform) meshUniforms.push(uniform);
       funcBlocks.push(glsl);
     });
@@ -587,22 +612,28 @@ precision mediump float;
         : `#ifdef GL_ES
 precision mediump float;
 #endif`;
-    const fragOut = glsl300 ? 'fragColor' : 'gl_FragColor';
+    const fragOut = glsl300 || shadertoy ? 'fragColor' : 'gl_FragColor';
+
+    // "GLSL completo" con mallas (1.00 y Shadertoy): raymarching y normal en un solo bucle (de() una sola vez).
+    // Muestras de la normal: 5 con mallas suaves o con color (vuelta 0 para anotar + tetraedro), si no 4.
+    const oneDe = meshMode === 'export' && (smoothMeshes || triangleMeshes);
+    const normalSamples = smoothMeshes ? 5 : 4;
 
     // "GLSL completo": sin las funciones y uniforms de la plantilla que la escena no usa (sin pérdida).
     // En el editor se emiten siempre, para que "Editar Manual" las tenga a mano.
     if (meshMode === 'export') {
       const FUNCS = '\u0000FUNCS\u0000';
-      return pruneUnusedGLSL(buildShader(FUNCS), funcBlocks, FUNCS);
+      const out = pruneUnusedGLSL(buildShader(FUNCS), funcBlocks, FUNCS);
+      return shadertoy ? toShadertoy(out) : out;
     }
     return buildShader(funcBlocks.join('\n\n'));
 
     function buildShader(funcsText) {
-    return `${header}
+    return `${shadertoy ? SHADERTOY_HEADER : `${header}
 
 uniform float time;
 uniform vec2 resolution;
-uniform sampler2D backbuffer;${meshUniformBlock}${glsl300 ? '\nout vec4 fragColor;' : ''}
+uniform sampler2D backbuffer;${meshUniformBlock}${glsl300 ? '\nout vec4 fragColor;' : ''}`}
 
 // ============================================================================
 // IQ-SDF SUPREME ENGINE - SHADER MAESTRO
@@ -630,7 +661,70 @@ float de(vec3 p)
 ${deLines.join('\n')}
 }
 
-// FUNCION NORMAL
+${oneDe ? `// FUNCION SHADE (n llega calculada por march())
+vec3 shade(vec3 p, vec3 dir, vec3 n) {
+    vec3 lightdir = normalize(vec3(${lx}, ${ly}, ${lz}));
+    vec3 col = ${srgb ? 'pow(objcol, vec3(2.2)); // color elegido (sRGB) -> lineal' : 'objcol;'}
+    float diff = max(0.0, dot(lightdir, n));
+    vec3 refl = reflect(dir, n);
+    float spec = pow(max(0.0, dot(lightdir, refl)), ${specPow});
+    float amb = ${amb};
+    ${srgb ? `vec3 lit = col*(amb + diff) + spec * ${specInt};
+    return pow(max(lit, 0.0), vec3(1.0 / 2.2)); // lineal -> sRGB, como muestra Blender` : `return col*(amb + diff) + spec * ${specInt};`}
+}
+
+// FUNCION DE RAYMARCHING Y NORMAL
+// Un solo bucle avanza por el rayo y, al tocar la superficie, toma las ${normalSamples} muestras de la normal
+// (tetraedro${smoothMeshes ? ', más la vuelta 0 en el punto, que anota las mallas suaves o con color' : ''}).
+// Así de() aparece UNA sola vez en todo el shader: en Windows (D3D11) cada lugar que llama a de()
+// copia la escena entera, y con dos lugares (raymarching + normal) la compilación crecía ~5 veces.
+// Mismas cuentas y mismo orden que el raymarching y la normal por separado: el resultado es idéntico.
+vec3 march(vec3 from, vec3 dir)
+{
+    float d = 0.0, td = 0.0;
+    vec3 p = from, n = vec3(0.0), col = vec3(0.0);${coloredMeshIds.size ? '' : `
+    vec3 hitcol = vec3(0.0); // objcol en el punto tocado`}
+    int k = -1; // -1: avanzando por el rayo; 0..${normalSamples - 1}: muestra k de la normal
+    for (int i = ${shadertoy ? 'ZERO' : '0'}; i < maxsteps + ${normalSamples}; i++)
+    {
+        if (k < 0 && i >= maxsteps) break; // se acabaron los pasos sin tocar nada
+        vec3 e = ${smoothMeshes
+          ? '(k <= 0) ? vec3(0.0) : (k == 1) ? vec3(1.0, -1.0, -1.0) : (k == 2) ? vec3(-1.0, -1.0, 1.0) : (k == 3) ? vec3(-1.0, 1.0, -1.0) : vec3(1.0, 1.0, 1.0);'
+          : '(k < 0) ? vec3(0.0) : (k == 0) ? vec3(1.0, -1.0, -1.0) : (k == 1) ? vec3(-1.0, -1.0, 1.0) : (k == 2) ? vec3(-1.0, 1.0, -1.0) : vec3(1.0, 1.0, 1.0);'}${smoothMeshes ? `
+        meshNrmMode = k < 0 ? 0 : (k == 0 ? 1 : 2); // 1 = anotar, 2 = plano congelado` : ''}
+        d = de(k < 0 ? p : p + e * det);
+        if (k >= 0)
+        {
+            n += e * d;
+            k++;
+            if (k >= ${normalSamples}) break;
+            continue;
+        }
+        if (d < det || td > maxdist)
+        {
+            if (d >= det) break; // más allá de maxdist: fondo${coloredMeshIds.size ? '' : `
+            hitcol = objcol;`}
+            p -= dir * det;
+            k = 0;
+            continue;
+        }
+        td += d;
+        p = from + td * dir;
+    }${smoothMeshes ? `
+    meshNrmMode = 0;` : ''}
+
+    if (k >= ${normalSamples})
+    {${coloredMeshIds.size ? `
+        // objcol: el de la última muestra (las mallas con colores del archivo lo anotaron en la vuelta 0)` : `
+        objcol = hitcol;`}
+        col = shade(p, dir, normalize(n));
+    }
+    else
+    {
+${bgBranch}
+    }
+    return col;
+}` : `// FUNCION NORMAL
 ${smoothMeshes ? NORMAL_LOOP_SMOOTH : triangleMeshes ? NORMAL_LOOP : `vec3 normal(vec3 p) 
 {   
     vec2 d = vec2(0.0, det);
@@ -676,12 +770,12 @@ vec3 march(vec3 from, vec3 dir)
 ${bgBranch}
     }
     return col;    
-}
+}`}
 
 // MAIN
-void main(void)
+${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void main(void)'}
 {
-    vec2 uv = gl_FragCoord.xy/resolution.xy - 0.5; 
+    vec2 uv = ${shadertoy ? 'fragCoord' : 'gl_FragCoord.xy'}/resolution.xy - 0.5; 
     uv.x *= resolution.x / resolution.y; 
     vec3 from = ${camUniforms ? 'uCamPos' : camPosStr};
     vec3 dir = normalize(vec3(uv, ${fov}));${camRotBlock}
@@ -689,6 +783,26 @@ void main(void)
     ${fragOut} = vec4(col, 1.0);
 }`;
     }
+  }
+
+  // Shadertoy antepone "#version 300 es", la precisión (highp) y sus uniforms; el código no los declara.
+  const SHADERTOY_HEADER = `// ============================================================================
+// Shadertoy (GLSL ES 3.00): pegar en la pestaña "Image". Shadertoy agrega #version 300 es,
+// la precisión highp y los uniforms (iTime, iResolution, iFrame).
+// ============================================================================`;
+
+  // De la plantilla (uniforms time/resolution) a Shadertoy. El corte de bucles "int(min(time, 0.0))"
+  // pasa a ZERO = min(iFrame, 0): siempre 0, pero el compilador no lo sabe y no desenrolla los bucles
+  // (compilar en Windows/D3D11 tarda mucho menos).
+  function toShadertoy(code) {
+    let out = code.split('int(min(time, 0.0))').join('ZERO');
+    if (/\bZERO\b/.test(out)) {
+      out = out.replace(SHADERTOY_HEADER, `${SHADERTOY_HEADER}
+
+// Siempre 0, pero el compilador no lo sabe: no desenrolla los bucles (compila mucho más rápido)
+#define ZERO min(iFrame, 0)`);
+    }
+    return out.replace(/\btime\b/g, 'iTime').replace(/\bresolution\b/g, 'iResolution');
   }
 
   // ¿La distancia de la escena nunca pasa de la real? Así el raymarching puede dar el paso completo.

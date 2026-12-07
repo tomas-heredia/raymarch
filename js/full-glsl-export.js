@@ -6,6 +6,7 @@
 
 window.SDFFullGLSL = (function () {
   const { generateMasterShader } = window.ShaderGenerator;
+  const { ARRAY_BUDGET, clusterArrayCost } = window.ShaderMesh;
   const MeshStore = window.SDFMeshStore;
   const { formatCount, formatBytes } = window.SDFUI;
 
@@ -69,9 +70,34 @@ window.SDFFullGLSL = (function () {
     return mesh._exportTex;
   }
 
-  // Arma el "GLSL completo" de la escena: { code, msg, kind }, o { error } si no se puede.
+  // Destinos del "GLSL completo":
+  //  - 'webgl1': GLSL ES 1.00 con main() y uniforms time/resolution (editores WebGL1 que anteponen su
+  //    encabezado). Tablas de datos como árboles de if (1.00 no tiene arrays con valores iniciales).
+  //  - 'shadertoy': GLSL ES 3.00 con mainImage, iTime e iResolution. Tablas como arrays const
+  //    empaquetados (vec4/uvec4/ivec4): mismos números, mismo resultado, ~45 % menos código y
+  //    compila en segundos en vez de decenas de segundos (ver ARRAY_BUDGET en shader-mesh.js).
+  const FULL_GLSL_TARGETS = {
+    webgl1: { label: 'GLSL ES 1.00 (WebGL1)', file: 'sdf-shader-completo.frag' },
+    shadertoy: { label: 'Shadertoy (GLSL ES 3.00)', file: 'sdf-shadertoy.glsl' }
+  };
+
+  // El código de Shadertoy envuelto como lo compila Shadertoy (para medir la compilación acá)
+  function wrapShadertoy(code) {
+    return `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform int iFrame;
+out vec4 shadertoyOut;
+${code}
+void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
+  }
+
+  // Arma el "GLSL completo" de la escena: { code, msg, kind, target }, o { error } si no se puede.
   // infos: lo que da getMeshShaderInfos() en app.js (se completa acá con los datos de exportación).
-  function buildFullGLSL(scene, infos, { manualEditMode = false } = {}) {
+  function buildFullGLSL(scene, infos, { manualEditMode = false, target = 'webgl1' } = {}) {
+    const shadertoy = target === 'shadertoy';
     const usedIds = [...new Set(scene.nodes.filter(n => n.enabled && n.type === 'mesh').map(n => n.meshId))];
     const counts = [];   // mallas como triángulos
     const neurals = [];  // mallas como red
@@ -90,26 +116,50 @@ window.SDFFullGLSL = (function () {
       const closed = cl && !cl.openEdges && !cl.nonManifoldEdges;
       const n = closed ? cl.triangles.length / 3 : ShaderGenerator.countMeshTriangles(MeshStore.getLocalPositions(id));
       const max = closed ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
-      if (n <= max) {
+      // Shadertoy: una malla cerrada de más de 2048 triángulos también va exacta si sus tablas entran
+      // en el tope de arrays (no hay árboles de if que compilar: el costo es el tamaño de los arrays)
+      const cost = closed ? clusterArrayCost(cl, { texels: tex && cl.vertexUVs ? tex.size * tex.size * tex.layers : 0, instances: inst ? inst.instances.list.length : 0 }) : 0;
+      const fitsArrays = shadertoy && closed && cost <= ARRAY_BUDGET;
+      if (n <= max || fitsArrays) {
         infos[id].neural = null; // exacta antes que la red
         if (closed) infos[id].clusterMesh = cl;
         if (sym) infos[id].symmetry = sym.symmetry;
         else if (inst) infos[id].instances = inst.instances;
         if (closed && tex && cl.vertexUVs) infos[id].exportTexture = tex;
         else infos[id].triangles = MeshStore.getLocalPositions(id); // origen en el centro del bbox, como sdMesh_<id>
-        counts.push({ name: mesh.name, n, closed, sym: sym && sym.symmetry, inst: inst && inst.instances });
+        counts.push({ id, mesh, name: mesh.name, n, closed, cost, big: n > max, sym: sym && sym.symmetry, inst: inst && inst.instances });
       } else if (mesh.neural.status === 'ready') {
         neurals.push(mesh);
       } else {
-        tooBig.push({ name: mesh.name, n, max });
+        tooBig.push({ name: mesh.name, n, max, cost: shadertoy && closed ? cost : 0 });
+      }
+    }
+    // Shadertoy: las mallas de más de 2048 triángulos solo valen exactas si TODA la escena entra en el tope
+    // (si no, el generador las pasaría a árboles de if: decenas de segundos). Se bajan de la más grande a
+    // la más chica: a la red si está entrenada, si no no se exporta.
+    if (shadertoy) {
+      let total = counts.reduce((sum, c) => sum + c.cost, 0);
+      for (const c of counts.filter(c => c.big).sort((a, b) => b.cost - a.cost)) {
+        if (total <= ARRAY_BUDGET) break;
+        total -= c.cost;
+        counts.splice(counts.indexOf(c), 1);
+        delete infos[c.id].clusterMesh; delete infos[c.id].symmetry; delete infos[c.id].instances; delete infos[c.id].exportTexture; delete infos[c.id].triangles;
+        if (c.mesh.neural.status === 'ready') { infos[c.id].neural = c.mesh.neural; neurals.push(c.mesh); }
+        else tooBig.push({ name: c.name, n: c.n, max: FULL_GLSL_MAX_CLUSTER_TRIANGLES, cost: c.cost, scene: true });
       }
     }
 
     if (tooBig.length) {
-      return { error: `No se exporta: ${tooBig.map(c => `'${c.name}' tiene ${formatCount(c.n)} triángulos (máximo ${formatCount(c.max)} exactos)`).join(', ')}. Entrená su red neuronal (sección 5 de la malla): se exporta aproximada.` };
+      const why = c => c.scene ? `'${c.name}' (${formatCount(c.n)} triángulos) no entra junto con el resto de la escena en el tope de arrays de Shadertoy`
+        : c.cost ? `'${c.name}' tiene ${formatCount(c.n)} triángulos: sus tablas ocupan ${formatCount(c.cost)} vec4 y en Shadertoy entran ${formatCount(ARRAY_BUDGET)} (más no compila bien en Windows)`
+        : `'${c.name}' tiene ${formatCount(c.n)} triángulos (máximo ${formatCount(c.max)} exactos)`;
+      return { error: `No se exporta: ${tooBig.map(why).join(', ')}. Entrená su red neuronal (sección 5 de la malla): se exporta aproximada.` };
     }
 
-    const code = generateMasterShader(scene, { meshes: infos, meshMode: 'export' });
+    const stats = {};
+    const code = generateMasterShader(scene, { meshes: infos, meshMode: 'export', target: shadertoy ? 'shadertoy' : undefined, stats });
+    // Shadertoy: mallas cuyas tablas no entraron en el tope de arrays (van como árboles de if)
+    const trees = shadertoy ? (stats.treeMeshes || []).map(id => MeshStore.get(id)).filter(Boolean) : [];
     const total = counts.reduce((s, c) => s + c.n, 0);
     const notes = [];
     if (neurals.length) notes.push(`${neurals.map(m => `'${m.name}'`).join(', ')} como red neuronal (aproximada: tiene más triángulos de los que entran exactos)`);
@@ -123,11 +173,16 @@ window.SDFFullGLSL = (function () {
       notes.push(`'${c.name}' como ${c.inst.list.length} copias de ${c.inst.prototypes} piezas (${formatCount(c.inst.uniqueTriangles)} de ${formatCount(c.inst.totalTriangles)} triángulos en el código)`);
     }
     if (counts.some(c => !c.closed)) notes.push('alguna malla no es cerrada: se usa el winding number sobre todos los triángulos (más lento)');
-    if (total > FULL_GLSL_WARN_TRIANGLES) notes.push(`puede tardar ${total > 1500 ? 'medio minuto' : total > 800 ? 'unos 10-15 s' : 'varios segundos'} en compilar`);
+    if (shadertoy && counts.length && !trees.length) notes.push(`tablas en arrays const (${formatCount(stats.arrayElements || 0)} vec4)`);
+    if (trees.length) notes.push(`${trees.map(m => `'${m.name}'`).join(', ')} con tablas de if (la escena pasa el tope de arrays que compila bien en Windows)`);
+    // Compilación: árboles de if ~10 ms por triángulo; arrays ~0,75 ms por vec4 (Chrome/D3D11)
+    const treeTris = shadertoy ? counts.filter(c => trees.some(m => m.name === c.name)).reduce((sum, c) => sum + c.n, 0) : total;
+    const slow = treeTris > FULL_GLSL_WARN_TRIANGLES;
+    if (slow) notes.push(`puede tardar ${treeTris > 1500 ? 'medio minuto' : treeTris > 800 ? 'unos 10-15 s' : 'varios segundos'} en compilar`);
     if (manualEditMode) notes.push('ojo: se generó desde la escena, sin tus cambios de Edición Manual');
-    const kind = total > FULL_GLSL_WARN_TRIANGLES || manualEditMode ? 'warn' : 'ok';
-    const msg = `GLSL completo (GLSL ES 1.00, ${formatBytes(code.length)})${notes.length ? ': ' + notes.join(' · ') : ''}`;
-    return { code, msg, kind };
+    const kind = slow || manualEditMode ? 'warn' : 'ok';
+    const msg = `GLSL completo (${FULL_GLSL_TARGETS[shadertoy ? 'shadertoy' : 'webgl1'].label}, ${formatBytes(code.length)})${notes.length ? ': ' + notes.join(' · ') : ''}`;
+    return { code, msg, kind, target: shadertoy ? 'shadertoy' : 'webgl1' };
   }
 
   return {
@@ -135,6 +190,8 @@ window.SDFFullGLSL = (function () {
     FULL_GLSL_MAX_CLUSTER_TRIANGLES,
     SYMMETRY_EXACT_REL,
     SYMMETRY_COLOR_MAX,
+    FULL_GLSL_TARGETS,
+    wrapShadertoy,
     symmetryForExport,
     buildFullGLSL
   };

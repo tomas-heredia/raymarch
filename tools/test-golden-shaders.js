@@ -46,12 +46,17 @@ function parseObj(file) {
 
 // ---------- casos ----------
 const cases = []; // [nombre, código]
+// Cada "GLSL completo" también en su versión Shadertoy (GLSL ES 3.00, tablas como arrays const)
+function addExport(name, scene, opts) {
+  cases.push([name, generateMasterShader(scene, opts)]);
+  cases.push([name + '-shadertoy', generateMasterShader(scene, { ...opts, target: 'shadertoy' })]);
+}
 const clone = o => JSON.parse(JSON.stringify(o));
 const presets = getPresets();
 for (const [key, p] of Object.entries(presets)) {
   cases.push([`preset-${key}`, generateMasterShader(clone(p), {})]);
   cases.push([`preset-${key}-camuniforms`, generateMasterShader(clone(p), { cameraUniforms: true })]);
-  cases.push([`preset-${key}-export`, generateMasterShader(clone(p), { meshMode: 'export' })]);
+  addExport(`preset-${key}-export`, clone(p), { meshMode: 'export' });
 }
 
 // Todas las primitivas del catálogo, en fila, con sus parámetros por defecto (ids fijos)
@@ -103,7 +108,9 @@ for (const file of ['l-shape.obj', 'torus-lowpoly.obj', 'piezas-cruzadas.obj', '
   const id = file.replace(/[^a-z0-9]/gi, '_');
   const { local, info } = meshInfo(file);
   const closed = !info.name.startsWith('caja');
-  const run = (name, inf, opts = {}, nodeExtra = {}) => cases.push([`mesh-${id}-${name}`, generateMasterShader(meshScene(id, nodeExtra), { meshes: { [id]: inf }, ...opts })]);
+  const run = (name, inf, opts = {}, nodeExtra = {}) => opts.meshMode === 'export'
+    ? addExport(`mesh-${id}-${name}`, meshScene(id, nodeExtra), { meshes: { [id]: inf }, ...opts })
+    : cases.push([`mesh-${id}-${name}`, generateMasterShader(meshScene(id, nodeExtra), { meshes: { [id]: inf }, ...opts })]);
   run('exacta', info);
   run('exacta-suave', { ...info, shading: 'smooth' });
   run('grilla', { ...info, view: 'grid' });
@@ -145,14 +152,14 @@ for (const file of ['l-shape.obj', 'torus-lowpoly.obj', 'piezas-cruzadas.obj', '
   }
   const M = med.buildClusteredMesh(local, 16, { cornerColors: white, cornerUVs: uvs, triLayers: layers });
   const texels = new Float32Array(4 * 4 * 2 * 3).map((_, i) => ((i * 37) % 101) / 100);
-  cases.push(['mesh-textura-export', generateMasterShader(meshScene('tex'), { meshes: { tex: { ...info, colorMode: 'file', clusterMesh: M, exportTexture: { size: 4, layers: 2, texels } } }, meshMode: 'export' })]);
+  addExport('mesh-textura-export', meshScene('tex'), { meshes: { tex: { ...info, colorMode: 'file', clusterMesh: M, exportTexture: { size: 4, layers: 2, texels } } }, meshMode: 'export' });
 }
 // Piezas repetidas como copias (instancias)
 {
   const { local, info } = meshInfo('instancias.obj');
   const inst = med.buildInstancedClusterMesh(local, 16);
   for (const [name, shading] of [['export-copias', 'flat'], ['export-copias-suave', 'smooth']]) {
-    cases.push([`mesh-instancias-${name}`, generateMasterShader(meshScene('inst'), { meshes: { inst: { ...info, shading, clusterMesh: inst.cluster, instances: inst.instances } }, meshMode: 'export' })]);
+    addExport(`mesh-instancias-${name}`, meshScene('inst'), { meshes: { inst: { ...info, shading, clusterMesh: inst.cluster, instances: inst.instances } }, meshMode: 'export' });
   }
 }
 // Red neuronal (pesos sintéticos y fijos: 3 -> 8 -> 8 -> 1), en el editor y en el "GLSL completo"
@@ -161,7 +168,15 @@ for (const file of ['l-shape.obj', 'torus-lowpoly.obj', 'piezas-cruzadas.obj', '
   const layer = (nin, nout, k) => ({ nin, nout, W: Array.from({ length: nin * nout }, (_, i) => Math.sin(k * 7.1 + i * 1.3) * 0.8), b: Array.from({ length: nout }, (_, i) => Math.cos(k + i) * 0.3) });
   const neural = { arch: '8×2', layers: [layer(3, 8, 1), layer(8, 8, 2), layer(8, 1, 3)], band: 0.1, scale: 1.5, lipschitz: 1.25, metrics: { meanErr: 0.002, maxErr: 0.02 } };
   cases.push(['mesh-red-editor', generateMasterShader(meshScene('red'), { meshes: { red: { ...info, view: 'neural', neural } } })]);
-  cases.push(['mesh-red-export', generateMasterShader(meshScene('red'), { meshes: { red: { ...info, neural } }, meshMode: 'export' })]);
+  addExport('mesh-red-export', meshScene('red'), { meshes: { red: { ...info, neural } }, meshMode: 'export' });
+}
+// Más de 2048 triángulos: solo Shadertoy la exporta exacta (sus tablas entran en el tope de arrays)
+{
+  const { local, info } = meshInfo('esfera-relieve.obj');
+  const stats = {};
+  const code = generateMasterShader(meshScene('esf'), { meshes: { esf: { ...info, clusterMesh: med.buildClusteredMesh(local, 16) } }, meshMode: 'export', target: 'shadertoy', stats });
+  if (stats.treeMeshes.length || stats.arrayElements > ctx.window.ShaderMesh.ARRAY_BUDGET) throw new Error('esfera-relieve: debía ir entera en arrays (' + JSON.stringify(stats) + ')');
+  cases.push(['mesh-esfera_relieve-shadertoy', code]);
 }
 // Malla quitada y malla horneándose
 cases.push(['mesh-faltante', generateMasterShader(meshScene('quitada'), { meshes: {} })]);

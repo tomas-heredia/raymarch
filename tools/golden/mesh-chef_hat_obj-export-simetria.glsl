@@ -1309,25 +1309,10 @@ float de(vec3 p)
     return d;
 }
 
-// FUNCION NORMAL
-vec3 normal(vec3 p)
-{
-    vec3 n = vec3(0.0);
-    int n4 = 4 + int(min(time, 0.0)); // siempre 4: evita que el compilador desenrolle el bucle
-    for (int i = 0; i < 4; i++)
-    {
-        if (i >= n4) break;
-        vec3 e = (i == 0) ? vec3(1.0, -1.0, -1.0) : (i == 1) ? vec3(-1.0, -1.0, 1.0) : (i == 2) ? vec3(-1.0, 1.0, -1.0) : vec3(1.0, 1.0, 1.0);
-        n += e * de(p + e * det);
-    }
-    return normalize(n);
-}
-
-// FUNCION SHADE
-vec3 shade(vec3 p, vec3 dir) {
-    vec3 lightdir = normalize(vec3(1.5, 1.0, -1.0)); 
+// FUNCION SHADE (n llega calculada por march())
+vec3 shade(vec3 p, vec3 dir, vec3 n) {
+    vec3 lightdir = normalize(vec3(1.5, 1.0, -1.0));
     vec3 col = objcol;
-    vec3 n = normal(p);
     float diff = max(0.0, dot(lightdir, n));
     vec3 refl = reflect(dir, n);
     float spec = pow(max(0.0, dot(lightdir, refl)), 20.0);
@@ -1335,30 +1320,52 @@ vec3 shade(vec3 p, vec3 dir) {
     return col*(amb + diff) + spec * 0.7;
 }
 
-// FUNCION DE RAYMARCHING
-vec3 march(vec3 from, vec3 dir) 
+// FUNCION DE RAYMARCHING Y NORMAL
+// Un solo bucle avanza por el rayo y, al tocar la superficie, toma las 4 muestras de la normal
+// (tetraedro).
+// Así de() aparece UNA sola vez en todo el shader: en Windows (D3D11) cada lugar que llama a de()
+// copia la escena entera, y con dos lugares (raymarching + normal) la compilación crecía ~5 veces.
+// Mismas cuentas y mismo orden que el raymarching y la normal por separado: el resultado es idéntico.
+vec3 march(vec3 from, vec3 dir)
 {
-    float d, td=0.0;
-    vec3 p, col;
-
-    for (int i=0; i<maxsteps; i++) 
+    float d = 0.0, td = 0.0;
+    vec3 p = from, n = vec3(0.0), col = vec3(0.0);
+    vec3 hitcol = vec3(0.0); // objcol en el punto tocado
+    int k = -1; // -1: avanzando por el rayo; 0..3: muestra k de la normal
+    for (int i = 0; i < maxsteps + 4; i++)
     {
-        p = from + td * dir;
-        d = de(p);
-        if (d < det || td > maxdist) break;
+        if (k < 0 && i >= maxsteps) break; // se acabaron los pasos sin tocar nada
+        vec3 e = (k < 0) ? vec3(0.0) : (k == 0) ? vec3(1.0, -1.0, -1.0) : (k == 1) ? vec3(-1.0, -1.0, 1.0) : (k == 2) ? vec3(-1.0, 1.0, -1.0) : vec3(1.0, 1.0, 1.0);
+        d = de(k < 0 ? p : p + e * det);
+        if (k >= 0)
+        {
+            n += e * d;
+            k++;
+            if (k >= 4) break;
+            continue;
+        }
+        if (d < det || td > maxdist)
+        {
+            if (d >= det) break; // más allá de maxdist: fondo
+            hitcol = objcol;
+            p -= dir * det;
+            k = 0;
+            continue;
+        }
         td += d;
+        p = from + td * dir;
     }
 
-    if (d < det)
+    if (k >= 4)
     {
-        p -= dir * det;
-        col = shade(p, dir);
+        objcol = hitcol;
+        col = shade(p, dir, normalize(n));
     }
     else
     {
         col = vec3(0.0, 0.0, 0.0);
     }
-    return col;    
+    return col;
 }
 
 // MAIN
