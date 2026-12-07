@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Banco · arrays const en GLSL ES 3.00</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; background: #111; color: #ddd; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { border: 1px solid #444; padding: 4px 10px; text-align: right; }
+  th { background: #222; }
+  .stop { color: #f66; }
+  button { font-size: 14px; padding: 6px 14px; }
+</style>
+</head>
+<body>
+<h2>Arrays <code>const</code> empaquetados (GLSL ES 3.00) en este navegador</h2>
+<p>Herramienta de desarrollo. Sube el tamaño de los arrays de a poco (en elementos vec4/uvec4, sumando todos los
+arrays del shader) y se corta en la primera compilación de más de 3 s, el primer dibujo de más de 300 ms o si se
+pierde el contexto. Cada fila compila un shader nuevo (comentario al azar: sin caché de ANGLE).</p>
+<p>Parámetros: <code>?max=4096</code> (tope de elementos), <code>?scalar=1</code> (además, un array de <code>uint</code>
+sueltos, como el que colgó la GPU: no pasar de 1024).</p>
+<button id="run">▶ Medir</button>
+<span id="status"></span>
+<table id="tbl">
+  <thead><tr><th>vec4 + uvec4</th><th>uint sueltos</th><th>Código (KB)</th><th>Compilar+linkear (ms)</th><th>1er dibujo 64² (ms)</th><th>Dibujo 64² (ms)</th></tr></thead>
+  <tbody></tbody>
+</table>
+<script>
+const qs = new URLSearchParams(location.search);
+const MAX = Math.min(8192, Number(qs.get("max")) || 4096); // más de 4096: solo de a un paso (?only=)
+const SCALAR = qs.get('scalar') === '1';
+const STOP_COMPILE = Number(qs.get("stop")) || 3000, STOP_DRAW = 300;
+const STEPS = (qs.get("only") ? [Number(qs.get("only"))] : [64, 256, 512, 1024, 2048, 3072, 4000]).filter(n => n <= MAX);
+
+let seed = 12345;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+const flt = () => { let s = String(Math.fround(rnd() * 2 - 1)); if (!/[.e]/.test(s)) s += '.0'; return s; };
+const u32 = () => `${(rnd() * 4294967295) >>> 0}u`;
+
+// Como el export real: un array vec4 (vértices), uno uvec4 (índices empaquetados) leídos con índices
+// dependientes de los datos dentro de un bucle que no se desenrolla.
+function shader(total, scalars) {
+  const nv = Math.max(1, Math.round(total * 0.75)), nu = Math.max(1, total - nv);
+  const A = Array.from({ length: nv }, () => `vec4(${flt()}, ${flt()}, ${flt()}, ${flt()})`).join(',\n');
+  const B = Array.from({ length: nu }, () => `uvec4(${u32()}, ${u32()}, ${u32()}, ${u32()})`).join(',\n');
+  const C = scalars ? Array.from({ length: scalars }, u32).join(',') : '';
+  return `#version 300 es
+precision highp float;
+precision highp int;
+// ${Math.random()}
+uniform float time;
+out vec4 fragColor;
+const vec4 A[${nv}] = vec4[](
+${A});
+const uvec4 B[${nu}] = uvec4[](
+${B});
+${scalars ? `const uint C[${scalars}] = uint[](${C});` : ''}
+void main()
+{
+    vec4 acc = vec4(0.0);
+    uint h = uint(gl_FragCoord.x) * 73856093u ^ uint(gl_FragCoord.y) * 19349663u;
+    int n = 200 + int(min(time, 0.0));
+    for (int i = 0; i < n; i++)
+    {
+        h = h * 1664525u + 1013904223u;
+        uvec4 b = B[int(h % ${nu}u)];
+        acc += A[int(b.x % ${nv}u)] + A[int((b.y >> 10u) % ${nv}u)];${scalars ? `
+        acc.w += float(C[int((h >> 8u) % ${scalars}u)] & 255u);` : ''}
+    }
+    fragColor = acc * 1e-4;
+}`;
+}
+
+const VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+
+async function run() {
+  const tbody = document.querySelector('#tbl tbody');
+  const status = document.getElementById('status');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const gl = canvas.getContext('webgl2');
+  if (!gl) { status.textContent = 'Sin WebGL2'; return; }
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { lost = true; e.preventDefault(); });
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const px = new Uint8Array(4);
+  const draw = () => { const t = performance.now(); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; };
+
+  for (const total of STEPS) {
+    const scalars = SCALAR ? Math.min(1024, total) : 0;
+    const src = shader(total, scalars);
+    status.textContent = `compilando ${total}…`;
+    await new Promise(r => setTimeout(r, 50));
+    const t0 = performance.now();
+    const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, VS); gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, src); gl.compileShader(fs);
+    const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+    const ok = gl.getProgramParameter(prog, gl.LINK_STATUS);
+    const tc = performance.now() - t0;
+    const row = document.createElement('tr');
+    const cells = [total, scalars || '-', (src.length / 1024).toFixed(1), tc.toFixed(0)];
+    if (!ok) {
+      cells.push('error', gl.getShaderInfoLog(fs).slice(0, 200));
+      row.innerHTML = cells.map(c => `<td>${c}</td>`).join('');
+      row.className = 'stop'; tbody.appendChild(row); break;
+    }
+    gl.useProgram(prog);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    let d1 = null, d2 = null;
+    if (tc <= STOP_COMPILE) {
+      d1 = draw();
+      if (d1 <= STOP_DRAW && !lost) d2 = draw();
+    }
+    cells.push(d1 === null ? '-' : d1.toFixed(1), d2 === null ? '-' : d2.toFixed(1));
+    row.innerHTML = cells.map(c => `<td>${c}</td>`).join('');
+    tbody.appendChild(row);
+    console.log('[array-bench]', JSON.stringify({ total, scalars, kb: +(src.length / 1024).toFixed(1), compileMs: Math.round(tc), draw1: d1, draw2: d2 }));
+    gl.deleteProgram(prog); gl.deleteShader(vs); gl.deleteShader(fs);
+    if (lost || tc > STOP_COMPILE || d1 === null || d1 > STOP_DRAW) { row.className = 'stop'; status.textContent = `cortado en ${total}${lost ? ' (contexto perdido)' : ''}`; return; }
+  }
+  status.textContent = 'listo';
+}
+document.getElementById('run').onclick = run;
+if (qs.get('auto') === '1') run();
+</script>
+</body>
+</html>

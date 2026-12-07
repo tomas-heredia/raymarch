@@ -26,11 +26,12 @@
 
 import { buildExactData, createSignedDistance, buildClusteredMesh, buildClusterVariants, buildSymmetricClusterMesh, buildInstancedClusterMesh } from './mesh-exact-data.js';
 
-// "GLSL completo" exacto: hasta 2048 triángulos por clusters (FULL_GLSL_MAX_CLUSTER_TRIANGLES en app.js).
+// "GLSL completo" exacto por clusters: hasta 2048 triángulos en GLSL ES 1.00, y en Shadertoy lo que entre
+// en el tope de arrays (ARRAY_BUDGET: unos 3000 triángulos; ver clusterArrayCost en shader-mesh.js).
 // Más grande no se exporta exacta, así que no se arman los clusters (con millones de triángulos son
 // decenas de segundos). La simetría sí puede servir mientras la cuña entre (hasta 64 copias).
-const CLUSTER_MAX_TRIANGLES = 2048;
-const SYMMETRY_MAX_TRIANGLES = CLUSTER_MAX_TRIANGLES * 64;
+const CLUSTER_MAX_TRIANGLES = 4096;
+const SYMMETRY_MAX_TRIANGLES = 2048 * 64;
 
 // Margen alrededor del bounding box, en fracción del eje más largo.
 const MARGIN_FRACTION = 0.1;

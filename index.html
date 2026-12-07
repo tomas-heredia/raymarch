@@ -59,7 +59,11 @@
     <!-- Botón Maestro de OUTPUT (.HTML) -->
     <div class="toolbar-group">
       <button id="btnCopyShader" class="btn" title="Copiar código GLSL del Shader Maestro">📋 Copiar GLSL</button>
-      <button id="btnExportFullGLSL" class="btn" title="GLSL autocontenido (GLSL ES 1.00, sin texturas): las mallas van dentro del código como triángulos exactos (o como red neuronal si tienen demasiados). Se copia al portapapeles y se descarga como .frag">⬇ GLSL completo</button>
+      <button id="btnExportFullGLSL" class="btn" title="GLSL autocontenido (sin texturas): las mallas van dentro del código como triángulos exactos (o como red neuronal si tienen demasiados). Se copia al portapapeles y se descarga">⬇ GLSL completo</button>
+      <select id="selFullGLSLTarget" class="btn" title="Versión del &quot;⬇ GLSL completo&quot;. GLSL ES 1.00: main() y uniforms time/resolution, para editores WebGL1. Shadertoy: GLSL ES 3.00 con mainImage, iTime e iResolution, y los datos de las mallas en arrays const (mismo resultado, menos código y compila mucho más rápido)">
+        <option value="webgl1">GLSL ES 1.00</option>
+        <option value="shadertoy">Shadertoy (3.00)</option>
+      </select>
       <button id="btnExportOutput" class="btn btn-output" title="Exportar archivo HTML autónomo sólo con el render del SDF final">
         ⬇ OUTPUT (.HTML)
       </button>

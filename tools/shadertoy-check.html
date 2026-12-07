@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Chequeo · "GLSL completo" 1.00 vs Shadertoy (3.00)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; background: #111; color: #ddd; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { border: 1px solid #444; padding: 4px 10px; text-align: right; }
+  th { background: #222; }
+  .bad { color: #f66; } .ok { color: #6f6; }
+  button { font-size: 14px; padding: 6px 14px; }
+</style>
+</head>
+<body>
+<h2>"GLSL completo": GLSL ES 1.00 contra Shadertoy (GLSL ES 3.00, arrays const)</h2>
+<p>Herramienta de desarrollo. Por cada malla de <code>samples/</code> (de chica a grande) compila las dos versiones en
+WebGL2, compara <code>de(p)</code> en 64×64 puntos (float32, debe dar idéntico) y la imagen en 96×96. La versión
+Shadertoy se envuelve como lo hace Shadertoy (<code>#version 300 es</code>, uniforms iTime/iResolution/iFrame).
+Se corta si una compilación pasa de <code>?stop=</code> ms (40000 por defecto). <code>?only=nombre</code> corre un caso.</p>
+<button id="run">▶ Correr</button> <span id="status"></span>
+<table id="tbl">
+  <thead><tr><th>Caso</th><th>KB 1.00</th><th>KB 3.00</th><th>Arrays (vec4)</th><th>Compilar de(p) 1.00 / 3.00 (ms)</th><th>Compilar shader entero 1.00 / 3.00 (ms)</th><th>de(p) distintos</th><th>máx |Δ|</th><th>Píxeles distintos</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script src="../js/sdf-library.js"></script>
+<script src="../js/primitives/basic.js"></script>
+<script src="../js/primitives/cylinders.js"></script>
+<script src="../js/primitives/torus-spheres.js"></script>
+<script src="../js/primitives/polyhedra.js"></script>
+<script src="../js/shader-mesh.js"></script>
+<script src="../js/shader-generator.js"></script>
+<script type="module">
+import { buildClusteredMesh, buildSymmetricClusterMesh, buildInstancedClusterMesh } from '../js/mesh-exact-data.js';
+const { createNode } = window.SDFLibrary;
+const { generateMasterShader, getPresets } = window.ShaderGenerator;
+const qs = new URLSearchParams(location.search);
+const STOP = Number(qs.get('stop')) || 40000;
+
+function parseObj(text) {
+  const V = [], out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim().split(/\s+/);
+    if (s[0] === 'v') V.push(s.slice(1, 4).map(Number));
+    else if (s[0] === 'f') {
+      const idx = s.slice(1).map(x => { const i = parseInt(x, 10); return i < 0 ? V.length + i : i - 1; });
+      for (let k = 1; k + 1 < idx.length; k++) out.push(...V[idx[0]], ...V[idx[k]], ...V[idx[k + 1]]);
+    }
+  }
+  return new Float32Array(out);
+}
+async function load(file) {
+  const pos = parseObj(await (await fetch('../samples/' + file)).text());
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], pos[i + c]); hi[c] = Math.max(hi[c], pos[i + c]); }
+  const c = lo.map((v, k) => (v + hi[k]) / 2), size = hi.map((v, k) => v - lo[k]);
+  const local = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) local[i + k] = pos[i + k] - c[k];
+  const half = { x: size[0] / 2, y: size[1] / 2, z: size[2] / 2 };
+  return { local, half, R: Math.max(...size) * 0.6, info: { name: file, status: 'ready', halfSize: half, neural: null, view: 'grid', shading: 'flat', colorMode: 'node', meanColor: [0.8, 0.8, 0.8] } };
+}
+function scene(id, R) {
+  const s = JSON.parse(JSON.stringify(getPresets().base_user));
+  s.globals.camera = { pos: { x: 0, y: 0.3 * R, z: -3.2 * R }, yaw: 0.4, pitch: 0.12, fov: 1.0 };
+  const node = createNode('sphere', { id: 'n1', name: id, position: { x: 0, y: 0, z: 0 }, colorConfig: { color1: '#ffbe0b' } });
+  Object.assign(node, { type: 'mesh', meshId: id, params: {} });
+  s.nodes = [node];
+  return s;
+}
+
+// Casos de chico a grande
+async function cases() {
+  const out = [];
+  const add = (name, id, R, info) => out.push({ name, id, R, info });
+  for (const file of ['l-shape.obj', 'torus-lowpoly.obj', 'caja-abierta.obj', 'piezas-cruzadas.obj', 'chef_hat.obj']) {
+    const m = await load(file);
+    const id = file.replace(/[^a-z0-9]/gi, '_');
+    if (file.startsWith('caja')) { add(file + ' winding', id, m.R, { ...m.info, triangles: m.local }); continue; }
+    const sym = buildSymmetricClusterMesh(m.local, 16);
+    if (sym) add(file + ' simetría', id, m.R, { ...m.info, shading: 'smooth', clusterMesh: sym.cluster, symmetry: sym.symmetry });
+    add(file + ' clusters', id, m.R, { ...m.info, clusterMesh: buildClusteredMesh(m.local, 16) });
+    if (file === 'torus-lowpoly.obj') {
+      // Textura sintética (como el golden mesh-textura-export) y colores
+      const T = m.local.length / 9;
+      const uvs = new Float32Array(6 * T), layers = new Int16Array(T), white = new Float32Array(9 * T);
+      for (let t = 0; t < T; t++) {
+        layers[t] = t % 3 === 0 ? -1 : t % 2;
+        for (let c = 0; c < 3; c++) { uvs[6 * t + 2 * c] = m.local[9 * t + 3 * c] * 0.5; uvs[6 * t + 2 * c + 1] = m.local[9 * t + 3 * c + 2] * 0.5; for (let k = 0; k < 3; k++) white[9 * t + 3 * c + k] = 0.5 + 0.5 * Math.sin(t * 0.7 + k); }
+      }
+      const M = buildClusteredMesh(m.local, 16, { cornerColors: white, cornerUVs: uvs, triLayers: layers });
+      const texels = new Float32Array(16 * 16 * 2 * 3).map((_, i) => ((i * 37) % 101) / 100);
+      add(file + ' textura', id, m.R, { ...m.info, shading: 'smooth', colorMode: 'file', clusterMesh: M, exportTexture: { size: 16, layers: 2, texels } });
+    }
+  }
+  // Esfera UV de más de 1024 vértices: índices de triángulo de 16 bits (no de 10)
+  {
+    const s = 44, r = 26, rad = 1.2, P = (i, j) => (i === 0 || i === r) ? [0, i === 0 ? rad : -rad, 0]
+      : [rad * Math.sin(Math.PI * i / r) * Math.cos(2 * Math.PI * (j % s) / s), rad * Math.cos(Math.PI * i / r), rad * Math.sin(Math.PI * i / r) * Math.sin(2 * Math.PI * (j % s) / s)];
+    const tris = [];
+    for (let i = 0; i < r; i++) for (let j = 0; j < s; j++) {
+      const a = P(i, j), b = P(i, j + 1), c = P(i + 1, j), d = P(i + 1, j + 1);
+      if (i > 0) tris.push(a, c, b);
+      if (i < r - 1) tris.push(b, c, d);
+    }
+    const local = new Float32Array(tris.flat());
+    const M = buildClusteredMesh(local, 16);
+    out.push({ name: `esfera ${M.vertices.length / 3} vértices clusters`, id: 'esfera', R: 1.5, info: { name: 'esfera', status: 'ready', halfSize: { x: rad, y: rad, z: rad }, neural: null, view: 'grid', shading: 'smooth', colorMode: 'node', meanColor: [0.8, 0.8, 0.8], clusterMesh: M } });
+  }
+  // Más de 2048 triángulos (el máximo exacto de 1.00): Shadertoy la exporta exacta. En 1.00 la tabla de if
+  // tarda en compilar, pero se compara igual para tener la referencia (último caso: el más grande).
+  {
+    const m = await load('esfera-relieve.obj');
+    out.push({ name: 'esfera-relieve.obj clusters (2976 triángulos)', id: 'esfrel', R: m.R, info: { ...m.info, shading: 'smooth', clusterMesh: buildClusteredMesh(m.local, 16) } });
+  }
+  const inst = await load('instancias.obj');
+  const I = buildInstancedClusterMesh(inst.local, 16);
+  out.splice(3, 0, { name: 'instancias.obj copias', id: 'inst', R: inst.R, info: { ...inst.info, shading: 'smooth', clusterMesh: I.cluster, instances: I.instances } });
+  return out;
+}
+
+const VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+const VS100 = `attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+// de(p) en una grilla de puntos de la caja (±R): fila y = altura, columna x = (x, z)
+const PROBE = R => `vec3 probeP(vec2 fc)
+{
+    vec2 g = floor(fc) / 63.0 * 2.0 - 1.0;
+    return vec3(g.x, g.y, sin(g.x * 7.0 + g.y * 3.0)) * ${R.toFixed(6)};
+}`;
+function wrap100(code, probe, R) {
+  code = code.replace('void main(void)', 'void mainImage0(void)');
+  return probe ? `${code}\n${PROBE(R)}\nvoid main(void) { gl_FragColor = vec4(de(probeP(gl_FragCoord.xy)), 0.0, 0.0, 1.0); }`
+    : code.replace('void mainImage0(void)', 'void main(void)');
+}
+function wrapST(code, probe, R) {
+  return `#version 300 es
+#ifdef GL_ES
+precision highp float;
+precision highp int;
+#endif
+uniform vec3 iResolution;
+uniform float iTime;
+uniform int iFrame;
+out vec4 shadertoyOut;
+${code}
+${probe ? PROBE(R) + '\nvoid main(void) { shadertoyOut = vec4(de(probeP(gl_FragCoord.xy)), 0.0, 0.0, 1.0); }'
+  : 'void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }'}`;
+}
+
+async function run() {
+  const tbody = document.querySelector('#tbl tbody');
+  const status = document.getElementById('status');
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2');
+  gl.getExtension('EXT_color_buffer_float');
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { lost = true; e.preventDefault(); });
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  function target(w, h, float) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, float ? gl.RGBA32F : gl.RGBA8, w, h, 0, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, null);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { fb, w, h, float };
+  }
+  const probeT = target(64, 64, true), imgT = target(96, 96, false);
+  function compile(fsSrc, es3) {
+    const t0 = performance.now();
+    const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, es3 ? VS : VS100); gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsSrc + `\n// ${Math.random()}`); gl.compileShader(fs); // comentario al azar: sin caché de ANGLE
+    const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+    const ok = gl.getProgramParameter(prog, gl.LINK_STATUS);
+    const ms = performance.now() - t0;
+    if (!ok) {
+      const log = [gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs), gl.getProgramInfoLog(prog)].filter(Boolean).join(' | ') || 'sin log';
+      console.error('[shadertoy-check]', log);
+      return { ms, prog: null, log };
+    }
+    return { ms, prog };
+  }
+  function draw(prog, T, R) {
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+    gl.viewport(0, 0, T.w, T.h);
+    const set = (n, f) => { const l = gl.getUniformLocation(prog, n); if (l) f(l); };
+    set('time', l => gl.uniform1f(l, 0)); set('iTime', l => gl.uniform1f(l, 0)); set('iFrame', l => gl.uniform1i(l, 0));
+    set('resolution', l => gl.uniform2f(l, T.w, T.h)); set('iResolution', l => gl.uniform3f(l, T.w, T.h, 1));
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const px = T.float ? new Float32Array(T.w * T.h * 4) : new Uint8Array(T.w * T.h * 4);
+    gl.readPixels(0, 0, T.w, T.h, gl.RGBA, T.float ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+    return px;
+  }
+
+  status.textContent = 'cargando mallas…';
+  let list = await cases();
+  if (qs.get('only')) list = list.filter(c => c.name.includes(qs.get('only')));
+  const results = [];
+  for (const c of list) {
+    status.textContent = `compilando ${c.name}…`;
+    await new Promise(r => setTimeout(r, 30));
+    const sc = scene(c.id, c.R);
+    const stats = {};
+    const c100 = generateMasterShader(sc, { meshes: { [c.id]: c.info }, meshMode: 'export' });
+    const c300 = generateMasterShader(sc, { meshes: { [c.id]: c.info }, meshMode: 'export', target: 'shadertoy', stats });
+    const row = { name: c.name, kb100: (c100.length / 1024).toFixed(1), kb300: (c300.length / 1024).toFixed(1), arrays: stats.treeMeshes && stats.treeMeshes.length ? `árboles (${stats.arrayElements})` : stats.arrayElements };
+    // 3.00 primero (rápida); la 1.00 puede tardar mucho con mallas grandes
+    const s3 = compile(wrapST(c300, true, c.R), true), s3i = compile(wrapST(c300, false, c.R), true);
+    row.ms300 = s3.ms.toFixed(0); row.full300 = s3i.ms.toFixed(0);
+    const s1 = compile(wrap100(c100, true, c.R), false);
+    row.ms100 = s1.ms.toFixed(0);
+    const s1i = s1.ms > STOP ? null : compile(wrap100(c100, false, c.R), false);
+    row.full100 = s1i ? s1i.ms.toFixed(0) : '-';
+    if (!s3.prog || !s1.prog || !s3i.prog || !s1i || !s1i.prog) {
+      row.err = (s3.log || s3i.log || s1.log || (s1i && s1i.log) || 'cortado por tiempo').slice(0, 160);
+    } else {
+      const a = draw(s1.prog, probeT, c.R), b = draw(s3.prog, probeT, c.R);
+      let diff = 0, maxd = 0;
+      for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i]) { diff++; maxd = Math.max(maxd, Math.abs(a[i] - b[i])); }
+      row.deDiff = diff; row.maxd = maxd.toExponential(1);
+      const ia = draw(s1i.prog, imgT, c.R), ib = draw(s3i.prog, imgT, c.R);
+      let pd = 0;
+      for (let i = 0; i < ia.length; i += 4) if (Math.abs(ia[i] - ib[i]) > 1 || Math.abs(ia[i + 1] - ib[i + 1]) > 1 || Math.abs(ia[i + 2] - ib[i + 2]) > 1) pd++;
+      row.pixDiff = pd;
+    }
+    results.push(row);
+    console.log('[shadertoy-check]', JSON.stringify(row));
+    const tr = document.createElement('tr');
+    tr.className = row.err ? 'bad' : row.deDiff === 0 ? 'ok' : 'bad';
+    tr.innerHTML = [row.name, row.kb100, row.kb300, row.arrays, row.ms100 + ' / ' + row.ms300, row.full100 + ' / ' + row.full300, row.err || row.deDiff, row.maxd || '', row.pixDiff ?? ''].map(x => `<td>${x}</td>`).join('');
+    tbody.appendChild(tr);
+    if (lost || s1.ms > STOP) { status.textContent = `cortado en ${c.name}`; window.checkResults = results; return; }
+  }
+  status.textContent = 'listo';
+  window.checkResults = results;
+}
+document.getElementById('run').onclick = run;
+if (qs.get('auto') === '1') run();
+</script>
+</body>
+</html>

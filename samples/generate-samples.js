@@ -563,3 +563,28 @@ console.log(`OK: ${bv.length} vértices, ${it.length} triángulos -> blob-organi
     V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
   console.log(`OK: instancias, ${F.length} triángulos -> instancias.obj`);
 }
+
+// --- Esfera con relieve (Y arriba): 48 x 32 gajos, 2976 triángulos -------------------------------
+// Pasa los 2048 triángulos exactos del "GLSL completo" en GLSL ES 1.00 pero entra exacta en Shadertoy
+// (sus tablas ocupan 3879 de los 4000 vec4 del tope de arrays): prueba ese límite. Polos con un solo
+// vértice (abanicos), radio deformado por ondas suaves: cerrada y sin autointersecciones.
+{
+  const SEG = 48, RINGS = 32;
+  const radius = (th, ph) => 1 + 0.08 * Math.sin(5 * ph) * Math.sin(3 * th) + 0.05 * Math.cos(7 * th);
+  const V = [[0, radius(0, 0), 0]];
+  for (let j = 1; j < RINGS; j++) for (let i = 0; i < SEG; i++) {
+    const th = Math.PI * j / RINGS, ph = 2 * Math.PI * i / SEG, r = radius(th, ph);
+    V.push([r * Math.sin(th) * Math.cos(ph), r * Math.cos(th), r * Math.sin(th) * Math.sin(ph)].map(c => Number(c.toFixed(6)) + 0));
+  }
+  V.push([0, -radius(Math.PI, 0), 0]);
+  const ring = (j, i) => 2 + (j - 1) * SEG + (i % SEG); // índice OBJ (desde 1) del vértice i del anillo j
+  const bottom = V.length, F = [];
+  for (let i = 0; i < SEG; i++) {
+    F.push([1, ring(1, i + 1), ring(1, i)]);                                   // casquete de arriba
+    for (let j = 1; j < RINGS - 1; j++) F.push([ring(j, i), ring(j, i + 1), ring(j + 1, i + 1)], [ring(j, i), ring(j + 1, i + 1), ring(j + 1, i)]);
+    F.push([bottom, ring(RINGS - 1, i), ring(RINGS - 1, i + 1)]);             // casquete de abajo
+  }
+  fs.writeFileSync(out('esfera-relieve.obj'), `# Esfera con relieve (Y arriba), ${F.length} triangulos: entra exacta en Shadertoy, no en GLSL ES 1.00\n` +
+    'o EsferaRelieve\n' + V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
+  console.log(`OK: esfera con relieve, ${V.length} vértices, ${F.length} triángulos -> esfera-relieve.obj`);
+}

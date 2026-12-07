@@ -1,18 +1,22 @@
 {
   "mesh-piezas_cruzadas_obj-export-clusters": {
-    "sha256": "5dd530770a0a21386695f1a25924de41770ff4e00cca2f9111619ee19ec17342",
-    "bytes": 115139
+    "sha256": "77eb13c21971419995e7a02c94a50ec6642efdc5ed51159f33579d32652e9e32",
+    "bytes": 115908
   },
   "mesh-piezas_cruzadas_obj-export-clusters-suave": {
-    "sha256": "06e0302d7db94a76a01108f2700ae7b09f5dd7747cdd1c0292fdd1597bd2c38c",
-    "bytes": 118219
+    "sha256": "e965b4945a1fb89b81c97e508ad17d0840b2fd8ab4e3c4703e8a48676aa15cd6",
+    "bytes": 118896
   },
   "mesh-chef_hat_obj-export-clusters": {
-    "sha256": "d87309aa13cef65e11a950d358d13699debdca920445db6d02ee710e6072745f",
-    "bytes": 170229
+    "sha256": "ce4278d9ddbd44e11f44ef149938a70b5de55ac1732fbc3b565011c4e9b504e8",
+    "bytes": 170998
   },
   "mesh-chef_hat_obj-export-clusters-suave": {
-    "sha256": "19fd80b6a63a061c258abcf74d1139e1e7b1d22664a54221f55274f4a95b3098",
-    "bytes": 173206
+    "sha256": "0109a2b7f01f49de1fbc5f23fa4fad7e07a2331748b34df217e0c39c829a2c66",
+    "bytes": 173883
+  },
+  "mesh-esfera_relieve-shadertoy": {
+    "sha256": "93cf188bbf2cf8f405a31f3d88cab3ecd8b1c228567541189bc811a1357bddf1",
+    "bytes": 200403
   }
 }

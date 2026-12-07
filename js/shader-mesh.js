@@ -248,6 +248,169 @@ vec3 meshNrmBlend(vec3 p, vec3 cp, float dist, vec3 sn)
 
   // Comentario de una tabla generada con lookupTree (el lector ve por qué hay tantos if)
   const LOOKUP_NOTE = '// Tabla de datos: búsqueda binaria por i (GLSL ES 1.00 no tiene arrays con valores iniciales)';
+  // Lo mismo en GLSL ES 3.00 cuando la malla no entró en el tope de arrays (ARRAY_BUDGET)
+  const LOOKUP_NOTE_300 = '// Tabla de datos: búsqueda binaria por i (la escena pasa el tope de arrays const que compila bien en Windows)';
+
+  // --------------------------------------------------------------------------
+  // GLSL ES 3.00 ("GLSL completo" para Shadertoy): las tablas van como arrays const empaquetados de a
+  // 4 (vec4 / uvec4 / ivec4) y se leen por índice, sin árboles de if. Los números son los mismos
+  // literales que en GLSL ES 1.00 (posiciones float32 exactas, etc.): misma distancia y mismo signo.
+  // En Windows (ANGLE -> D3D11) los arrays const van a un buffer de constantes de 4096 ranuras de
+  // 16 bytes: un array de 5000 escalares (una ranura por número) colgó la GPU, y empaquetados de a 4
+  // (tools/array-bench.html, 2026-12-07) 1024 elementos compilan en 0,5 s, 3072 en 2 s y 4000 en
+  // 3 s, y dibujan bien. Por eso nada va suelto y la escena entera tiene un tope: las mallas que no
+  // entran usan los árboles de if (generateMasterShader decide).
+  // --------------------------------------------------------------------------
+  const ARRAY_BUDGET = 4000;
+  const SWIZZLE = 'xyzw';
+
+  // const <type> <name>[n] = <type>[](...), perLine elementos por línea
+  function constArray(type, name, items, perLine = 1) {
+    const lines = [];
+    for (let i = 0; i < items.length; i += perLine) lines.push(items.slice(i, i + perLine).join(', '));
+    return `const ${type} ${name}[${items.length}] = ${type}[](\n${lines.join(',\n')}\n);`;
+  }
+
+  // Entero guardado en un float (exacto hasta 2^24)
+  const fmtIntF = n => `${Math.round(n)}.0`;
+
+  // Componentes o..o+len-1 de un registro leído en d0, d1, ... (vec4 consecutivos)
+  function recordField(o, len) {
+    const parts = [];
+    for (let k = o; k < o + len;) {
+      const r = k >> 2;
+      let s = '';
+      for (; k < o + len && (k >> 2) === r; k++) s += SWIZZLE[k & 3];
+      parts.push(s === 'xyzw' ? `d${r}` : `d${r}.${s}`);
+    }
+    return parts.length === 1 ? parts[0] : `vec${len}(${parts.join(', ')})`;
+  }
+
+  // Tabla de registros de floats: cada registro ocupa ceil(F/4) vec4 consecutivos (uno por línea).
+  // fields: [{ len, get: k -> [literales], assign: expr -> sentencia }]. Devuelve el array, el cuerpo
+  // de la función que lee el registro i y cuántos vec4 ocupa.
+  function vec4Records(arrName, count, fields) {
+    const F = fields.reduce((s, f) => s + f.len, 0), R = Math.ceil(F / 4);
+    if (F === 6) {
+      // 6 floats (posición + normal): de a pares, 2 registros en 3 vec4 sin huecos (2 en vez de 4 ceros)
+      const flat = [];
+      for (let k = 0; k < count; k++) flat.push(...fields.flatMap(f => f.get(k)));
+      while (flat.length % 4) flat.push('0.0');
+      const items = [];
+      for (let k = 0; k < flat.length; k += 4) items.push(`vec4(${flat.slice(k, k + 4).join(', ')})`);
+      let o = 0;
+      const assigns = fields.map(f => { const e = recordField(o, f.len); o += f.len; return f.assign(e); });
+      const body = `    // 2 registros cada 3 vec4: el impar empieza en la mitad de un vec4 y se corre
+    int k = 3 * (i >> 1) + (i & 1);
+    vec4 d0 = ${arrName}[k], d1 = ${arrName}[k + 1];
+    if ((i & 1) == 1) { d0 = vec4(d0.zw, d1.xy); d1.xy = d1.zw; }
+${assigns.map(a => '    ' + a).join('\n')}`;
+      return { decl: constArray('vec4', arrName, items, 3), body, cost: items.length };
+    }
+    const items = [];
+    for (let k = 0; k < count; k++) {
+      const rec = fields.flatMap(f => f.get(k));
+      for (let j = 0; j < R; j++) {
+        const c = rec.slice(4 * j, 4 * j + 4);
+        while (c.length < 4) c.push('0.0');
+        items.push(`vec4(${c.join(', ')})`);
+      }
+    }
+    let o = 0;
+    const assigns = fields.map(f => { const e = recordField(o, f.len); o += f.len; return f.assign(e); });
+    const reads = Array.from({ length: R }, (_, r) => `d${r} = ${arrName}[${R === 1 ? 'i' : r ? `k + ${r}` : 'k'}]`);
+    const body = `${R > 1 ? `    int k = ${R} * i;\n` : ''}    vec4 ${reads.join(', ')};\n${assigns.map(a => '    ' + a).join('\n')}`;
+    return { decl: constArray('vec4', arrName, items, R), body, cost: items.length };
+  }
+
+  // Enteros de 0..2^31 de a 4 por ivec4: valor i = arr[i >> 2][i & 3]
+  function ivec4Table(arrName, values) {
+    const items = [];
+    for (let k = 0; k < values.length; k += 4) {
+      const c = values.slice(k, k + 4).map(v => String(Math.round(v)));
+      while (c.length < 4) c.push('0');
+      items.push(`ivec4(${c.join(', ')})`);
+    }
+    return { decl: constArray('ivec4', arrName, items, 4), cost: items.length };
+  }
+
+  // uint de a 4 por uvec4: valor i = arr[i >> 2][i & 3]
+  function uvec4Table(arrName, values, perLine = 4) {
+    const items = [];
+    for (let k = 0; k < values.length; k += 4) {
+      const c = Array.from({ length: 4 }, (_, j) => `${k + j < values.length ? values[k + j] >>> 0 : 0}u`);
+      items.push(`uvec4(${c.join(', ')})`);
+    }
+    return { decl: constArray('uvec4', arrName, items, perLine), cost: items.length };
+  }
+
+  // Índices de vértice de los triángulos (T plano, 3 por triángulo) para meshTriIdx_<id>(i, a, b, c).
+  // Hasta 1024 vértices: los 3 índices en un uint (10 bits cada uno), 4 triángulos por uvec4.
+  // Si no: índices de 16 bits, 8 por uvec4.
+  function triIndexTable(meshId, T, V, label, N) {
+    const arr = `meshTriData_${meshId}`;
+    if (V <= 1024) {
+      const vals = [];
+      for (let k = 0; k < N; k++) vals.push((T[3 * k] | (T[3 * k + 1] << 10) | (T[3 * k + 2] << 20)) >>> 0);
+      const t = uvec4Table(arr, vals);
+      return { cost: t.cost, glsl: `// Malla '${label}': ${N} triángulos (índices de vértice), ordenados por cluster: 3 índices de 10 bits por uint
+${t.decl}
+
+void meshTriIdx_${meshId}(int i, out int a, out int b, out int c)
+{
+    uvec4 q = ${arr}[i >> 2];
+    int j = i & 3;
+    uint t = ${pick('q', 'j')};
+    a = int(t & 1023u);
+    b = int((t >> 10) & 1023u);
+    c = int(t >> 20);
+}` };
+    }
+    const vals = [];
+    for (let k = 0; k < 3 * N; k += 2) vals.push(((T[k] & 65535) | (k + 1 < 3 * N ? (T[k + 1] & 65535) << 16 : 0)) >>> 0);
+    const t = uvec4Table(arr, vals);
+    return { cost: t.cost, glsl: `// Malla '${label}': ${N} triángulos (índices de vértice), ordenados por cluster: índices de 16 bits, 8 por uvec4
+${t.decl}
+
+int meshIdx_${meshId}(int j)
+{
+    uvec4 q = ${arr}[j >> 3];
+    int k = (j >> 1) & 3;
+    uint w = ${pick('q', 'k')};
+    return int((w >> (16 * (j & 1))) & 65535u);
+}
+
+void meshTriIdx_${meshId}(int i, out int a, out int b, out int c)
+{
+    a = meshIdx_${meshId}(3 * i);
+    b = meshIdx_${meshId}(3 * i + 1);
+    c = meshIdx_${meshId}(3 * i + 2);
+}` };
+  }
+
+  // Cuántos vec4/uvec4/ivec4 ocupan las tablas de una malla en clusters (M, de buildClusteredMesh) como
+  // arrays const, igual que generateMeshClusterFunction / generateMeshInstancedFunction: vértices,
+  // índices, clusters, piezas, celdas de arranque, más la textura (texels) y las copias (instances).
+  // Sirve para decidir antes de generar si una malla entra en ARRAY_BUDGET.
+  function clusterArrayCost(M, { texels = 0, instances = 0 } = {}) {
+    const V = M.vertices.length / 3, N = M.triangles.length / 3, K = M.clusters.length / 8;
+    const NP = M.pieces ? M.pieces.length / 8 : 0;
+    const F = 6 + (M.shadeNormals ? 3 : 0) + (M.vertexColors ? 3 : 0) + (texels && M.vertexUVs ? 3 : 0);
+    const verts = F === 6 ? Math.ceil(6 * V / 4) : V * Math.ceil(F / 4);
+    const tris = V <= 1024 ? Math.ceil(N / 4) : Math.ceil(Math.ceil(3 * N / 2) / 4);
+    const start = Math.ceil((instances ? Math.pow(M.startGrid, 3) : M.startCluster.length) / 4);
+    return verts + tris + 2 * K + 2 * NP + start + Math.ceil(texels / 4) + 5 * instances;
+  }
+
+  // Componente j (0..3) de un vector: selección explícita. Indexar un componente con una variable
+  // (v[j]) ANGLE lo emula con una función aparte y avisa que es lento.
+  const pick = (v, j) => `${j} == 0 ? ${v}.x : (${j} == 1 ? ${v}.y : (${j} == 2 ? ${v}.z : ${v}.w))`;
+
+  // Color 0..1 en 10 bits por canal (paso 1/1023, más fino que los 3 decimales de fmtColor)
+  const rgb10 = (a, o) => {
+    const q = c => Math.round(Math.min(1, Math.max(0, Number(a[o + c]) || 0)) * 1023);
+    return (q(0) | (q(1) << 10) | (q(2) << 20)) >>> 0;
+  };
 
   // Componente de un color 0..1: 3 decimales (más fino que 1/255), literal GLSL válido.
   function fmtColor(c) {
@@ -306,7 +469,8 @@ vec3 meshNrmBlend(vec3 p, vec3 cp, float dist, vec3 sn)
     return out;
   }
 
-  function generateMeshTrianglesFunction(meshId, info) {
+  // tab: como en generateMeshClusterFunction
+  function generateMeshTrianglesFunction(meshId, info, tab = null) {
     const fn = `sdMesh_${meshId}`;
     const dataFn = `meshTriData_${meshId}`;
     const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
@@ -322,14 +486,34 @@ vec3 meshNrmBlend(vec3 p, vec3 cp, float dist, vec3 sn)
     const v3 = p => `vec3(${fmtCompact(p[0])}, ${fmtCompact(p[1])}, ${fmtCompact(p[2])})`;
     // Árbol binario (lookupTree): log2(N) comparaciones por triángulo y solo asignaciones (barato de compilar)
     const triLeaf = k => { const [a, b, c] = tris[k]; return `a = ${v3(a)}; b = ${v3(b)}; c = ${v3(c)};`; };
-    const h = info.halfSize;
-    const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
-    return `// Malla '${label}': triángulo i (0..${N - 1}) en espacio local (origen = centro del bounding box)
-${LOOKUP_NOTE}
+    const arr = !!(tab && tab.arrays);
+    let dataFns;
+    if (!arr) {
+      dataFns = `${tab ? LOOKUP_NOTE_300 : LOOKUP_NOTE}
 void ${dataFn}(int i, out vec3 a, out vec3 b, out vec3 c)
 {
 ${lookupTree(0, N - 1, triLeaf)}
-}
+}`;
+    } else {
+      // 9 floats por triángulo = 3 vec4 (sobran 3)
+      const fc = p => p.map(fmtCompact);
+      const t = vec4Records(`meshTris_${meshId}`, N, [
+        { len: 3, get: k => fc(tris[k][0]), assign: e => `a = ${e};` },
+        { len: 3, get: k => fc(tris[k][1]), assign: e => `b = ${e};` },
+        { len: 3, get: k => fc(tris[k][2]), assign: e => `c = ${e};` }
+      ]);
+      if (tab) tab.cost = t.cost;
+      dataFns = `${t.decl}
+
+void ${dataFn}(int i, out vec3 a, out vec3 b, out vec3 c)
+{
+${t.body}
+}`;
+    }
+    const h = info.halfSize;
+    const margin = 0.1 * 2 * Math.max(h.x, h.y, h.z);
+    return `// Malla '${label}': triángulo i (0..${N - 1}) en espacio local (origen = centro del bounding box)
+${dataFns}
 
 float ${fn}(vec3 p)
 {
@@ -370,7 +554,9 @@ float ${fn}(vec3 p)
   // --------------------------------------------------------------------------
   // smoothCos: null = sombreado plano; si no, cos del ángulo de arista viva (ver MESH_SMOOTH_HELPER)
   // colorOn: usar los colores del archivo (M.vertexColors) como color del nodo
-  function generateMeshClusterFunction(meshId, info, smoothCos = null, colorOn = false) {
+  // tab: null (GLSL ES 1.00) | { arrays } (GLSL ES 3.00: tablas como arrays const si arrays, si no árboles);
+  // con tab, tab.cost recibe cuántos vec4/uvec4/ivec4 ocupan los arrays
+  function generateMeshClusterFunction(meshId, info, smoothCos = null, colorOn = false, tab = null) {
     const fn = `sdMesh_${meshId}`;
     const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
     const M = info.clusterMesh;
@@ -431,13 +617,33 @@ vec3 meshCol_${meshId} = ${meanCol};
     // como en la vista del editor. La textura es una tabla más (meshTex_), leída en un bucle de 4.
     const TX = colOn && M.vertexUVs && info.exportTexture ? info.exportTexture : null;
     const t3 = (a, o) => `vec3(${fmtShade(a[o])}, ${fmtShade(a[o + 1])}, ${fmtCompact(a[o + 2])})`;
-    const texFns = TX ? `// Malla '${label}': textura reducida a ${TX.size}x${TX.size} (${TX.layers} capa${TX.layers > 1 ? 's' : ''}), color sRGB por texel
-${LOOKUP_NOTE}
+    const arr = !!(tab && tab.arrays);
+    const note = tab ? LOOKUP_NOTE_300 : LOOKUP_NOTE;
+    let cost = 0;
+    const texTable = () => {
+      const NT = TX.size * TX.size * TX.layers;
+      const head = `// Malla '${label}': textura reducida a ${TX.size}x${TX.size} (${TX.layers} capa${TX.layers > 1 ? 's' : ''}), color sRGB por texel`;
+      if (!arr) return `${head}
+${note}
 vec3 meshTex_${meshId}(int i)
 {
-${lookupTree(0, TX.size * TX.size * TX.layers - 1, k => `return ${c3(TX.texels, 3 * k)};`)}
+${lookupTree(0, NT - 1, k => `return ${c3(TX.texels, 3 * k)};`)}
     return vec3(1.0);
-}
+}`;
+      const t = uvec4Table(`meshTexData_${meshId}`, Array.from({ length: NT }, (_, k) => rgb10(TX.texels, 3 * k)));
+      cost += t.cost;
+      return `${head} (RGB de 10 bits en un uint, 4 texels por uvec4)
+${t.decl}
+
+vec3 meshTex_${meshId}(int i)
+{
+    uvec4 q = meshTexData_${meshId}[i >> 2];
+    int j = i & 3;
+    uint t = ${pick('q', 'j')};
+    return vec3((uvec3(t) >> uvec3(0u, 10u, 20u)) & 1023u) / 1023.0;
+}`;
+    };
+    const texFns = TX ? `${texTable()}
 
 // Malla '${label}': textura en uvl = (u, v, capa), bilineal y repetida (REPEAT) como en el editor
 vec3 meshTexSample_${meshId}(vec3 uvl)
@@ -467,8 +673,9 @@ vec3 meshN_${meshId};
 float meshD0_${meshId};
 
 ` : '';
-    return `${smGlobals}${colGlobals}${texFns}// Malla '${label}': ${V} vértices (posición + pseudo-normal${fileN ? ' + normal del archivo' : ''}${colOn ? ' + color' : ''}${TX ? ' + UV y capa' : ''}), espacio local (origen = centro del bounding box)
-${LOOKUP_NOTE}
+    const vertHead = `// Malla '${label}': ${V} vértices (posición + pseudo-normal${fileN ? ' + normal del archivo' : ''}${colOn ? ' + color' : ''}${TX ? ' + UV y capa' : ''}), espacio local (origen = centro del bounding box)`;
+    const dataTrees = () => `${vertHead}
+${note}
 void meshVert_${meshId}(int i, out vec3 v, out vec3 n${fileN ? ', out vec3 vs' : ''}${colOn ? ', out vec3 vc' : ''}${TX ? ', out vec3 vt' : ''})
 {
 ${lookupTree(0, V - 1, k => `v = ${v3(M.vertices, 3 * k)}; n = ${n3(M.vertexNormals, 3 * k)};${fileN ? ` vs = ${s3(M.shadeNormals, 3 * k)};` : ''}${colOn ? ` vc = ${c3(M.vertexColors, 3 * k)};` : ''}${TX ? ` vt = ${t3(M.vertexUVs, 3 * k)};` : ''}`)}
@@ -499,7 +706,75 @@ ${lookupTree(0, G * G * G - 1, k => `return ${M.startCluster[k]};`)}
     return 0;
 }
 
-float ${fn}(vec3 p)
+`;
+    const dataArrays = () => {
+      const fx = (a, o, f3) => [0, 1, 2].map(c => f3(a[o + c]));
+      const vf = [
+        { len: 3, get: k => fx(M.vertices, 3 * k, fmtExact), assign: e => `v = ${e};` },
+        { len: 3, get: k => fx(M.vertexNormals, 3 * k, fmtCompact), assign: e => `n = ${e};` }
+      ];
+      if (fileN) vf.push({ len: 3, get: k => fx(M.shadeNormals, 3 * k, fmtShade), assign: e => `vs = ${e};` });
+      if (colOn) vf.push({ len: 3, get: k => fx(M.vertexColors, 3 * k, fmtColor), assign: e => `vc = ${e};` });
+      if (TX) vf.push({ len: 3, get: k => [fmtShade(M.vertexUVs[3 * k]), fmtShade(M.vertexUVs[3 * k + 1]), fmtCompact(M.vertexUVs[3 * k + 2])], assign: e => `vt = ${e};` });
+      const vt = vec4Records(`meshVertData_${meshId}`, V, vf);
+      const tri = triIndexTable(meshId, T, V, label, N);
+      for (let k = 0; k < K; k++) if (C[8 * k + 7] > 1023) throw new Error('cluster de más de 1023 triángulos');
+      const ct = vec4Records(`meshClusData_${meshId}`, K, [
+        { len: 3, get: k => fx(C, 8 * k, fmtExact), assign: e => `mn = ${e};` },
+        { len: 1, get: k => [fmtIntF(C[8 * k + 3])], assign: e => `s = int(${e});` },
+        { len: 3, get: k => fx(C, 8 * k + 4, fmtExact), assign: e => `mx = ${e};` },
+        NP ? { len: 1, get: k => [fmtIntF(C[8 * k + 7] + 1024 * M.clusterSlots[k])], assign: e => `int w = int(${e});\n    n = w & 1023; // triángulos\n    pc = w >> 10; // pieza` }
+          : { len: 1, get: k => [fmtIntF(C[8 * k + 7])], assign: e => `n = int(${e});` }
+      ]);
+      const pt = NP ? vec4Records(`meshPieceData_${meshId}`, NP, [
+        { len: 3, get: k => fx(PC, 8 * k, fmtExact), assign: e => `mn = ${e};` },
+        { len: 1, get: k => [fmtIntF(PC[8 * k + 3])], assign: e => `c0 = int(${e});` },
+        { len: 3, get: k => fx(PC, 8 * k + 4, fmtExact), assign: e => `mx = ${e};` },
+        { len: 1, get: k => [fmtIntF(PC[8 * k + 7])], assign: e => `n = int(${e});` }
+      ]) : null;
+      const st = ivec4Table(`meshStartData_${meshId}`, Array.from(M.startCluster));
+      cost += vt.cost + tri.cost + ct.cost + (pt ? pt.cost : 0) + st.cost;
+      return `${vertHead}
+${vt.decl}
+
+void meshVert_${meshId}(int i, out vec3 v, out vec3 n${fileN ? ', out vec3 vs' : ''}${colOn ? ', out vec3 vc' : ''}${TX ? ', out vec3 vt' : ''})
+{
+${vt.body}
+}
+
+${tri.glsl}
+
+// Malla '${label}': ${K} clusters (caja, primer triángulo, cantidad${NP ? ' y pieza' : ''})
+${ct.decl}
+
+void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n${NP ? ', out int pc' : ''})
+{
+${ct.body}
+}
+${NP ? `
+// Malla '${label}': ${NP} piezas cerradas que se cruzan (caja, primer cluster, cantidad de clusters)
+${pt.decl}
+
+void meshPiece_${meshId}(int i, out vec3 mn, out vec3 mx, out int c0, out int n)
+{
+${pt.body}
+}
+` : ''}
+// Malla '${label}': cluster por donde arrancar en cada celda de ${G}x${G}x${G} del bounding box
+${st.decl}
+
+int meshStart_${meshId}(int i)
+{
+    ivec4 q = meshStartData_${meshId}[i >> 2];
+    int j = i & 3;
+    return ${pick('q', 'j')};
+}
+
+`;
+    };
+    const dataFns = arr ? dataArrays() : dataTrees();
+    if (tab) tab.cost = cost;
+    return `${smGlobals}${colGlobals}${texFns}${dataFns}float ${fn}(vec3 p)
 {
     // Malla '${label}': ${N} triángulos exactos en ${K} clusters (sin textura)${symNote}
     // Lejos del bounding box alcanza con la distancia a la caja (cota inferior: el raymarching sigue siendo seguro)
@@ -612,7 +887,8 @@ ${TX ? `        vec3 uvl = bw.x * bta + bw.y * btb + bw.z * btc;
   // tools/test-exact-sdf.js (instancedSdf) prueba una réplica en JS contra fuerza bruta.
   // Sin colores ni normales del archivo (app.js usa entonces los clusters de siempre).
   // --------------------------------------------------------------------------
-  function generateMeshInstancedFunction(meshId, info, smoothCos = null) {
+  // tab: como en generateMeshClusterFunction
+  function generateMeshInstancedFunction(meshId, info, smoothCos = null, tab = null) {
     const fn = `sdMesh_${meshId}`;
     const label = String(info.name || meshId).replace(/[\r\n]+/g, ' ');
     const M = info.clusterMesh, I = info.instances, L = I.list;
@@ -629,13 +905,12 @@ ${TX ? `        vec3 uvl = bw.x * bta + bw.y * btb + bw.z * btc;
     // Cada copia recorre los clusters de su prototipo una vez, más una vuelta por copia
     const itMax = L.reduce((s, it) => s + it.cn + M.clusters.filter((_, j) => j % 8 === 7 && j / 8 >= it.c0 && j / 8 < it.c0 + it.cn).reduce((a, x) => a + x, 0), 0) + NI + 2;
     const mat = R => `mat3(${R.map(fmtExact).join(', ')})`; // por columnas = filas de R: m * d = Rᵀ d
-    return `${sm ? `// Sombreado suave de '${label}': lo anotado en el centro de normal() (espacio de la malla)
-vec3 meshP0_${meshId};
-vec3 meshN_${meshId};
-float meshD0_${meshId};
-
-` : ''}// Malla '${label}': ${V} vértices de ${I.prototypes} piezas distintas, cada una en su propio marco
-${LOOKUP_NOTE}
+    const arr = !!(tab && tab.arrays);
+    const note = tab ? LOOKUP_NOTE_300 : LOOKUP_NOTE;
+    let dataFns;
+    if (!arr) {
+      dataFns = `// Malla '${label}': ${V} vértices de ${I.prototypes} piezas distintas, cada una en su propio marco
+${note}
 void meshVert_${meshId}(int i, out vec3 v, out vec3 n)
 {
 ${lookupTree(0, V - 1, k => `v = ${v3(M.vertices, 3 * k)}; n = ${n3(M.vertexNormals, 3 * k)};`)}
@@ -666,7 +941,75 @@ ${lookupTree(0, G * G * G - 1, k => `return ${I.startInstance[k]};`)}
     return 0;
 }
 
-float ${fn}(vec3 p)
+`;
+    } else {
+      const fx = (a, o, f3) => [0, 1, 2].map(c => f3(a[o + c]));
+      const vt = vec4Records(`meshVertData_${meshId}`, V, [
+        { len: 3, get: k => fx(M.vertices, 3 * k, fmtExact), assign: e => `v = ${e};` },
+        { len: 3, get: k => fx(M.vertexNormals, 3 * k, fmtCompact), assign: e => `n = ${e};` }
+      ]);
+      const tri = triIndexTable(meshId, T, V, label, N);
+      const ct = vec4Records(`meshClusData_${meshId}`, K, [
+        { len: 3, get: k => fx(C, 8 * k, fmtExact), assign: e => `mn = ${e};` },
+        { len: 1, get: k => [fmtIntF(C[8 * k + 3])], assign: e => `s = int(${e});` },
+        { len: 3, get: k => fx(C, 8 * k + 4, fmtExact), assign: e => `mx = ${e};` },
+        { len: 1, get: k => [fmtIntF(C[8 * k + 7])], assign: e => `n = int(${e});` }
+      ]);
+      // Copia: m (mat3 por columnas), t, primer cluster y cantidad, caja: 20 floats = 5 vec4
+      const it = vec4Records(`meshInstData_${meshId}`, NI, [
+        { len: 9, get: k => L[k].R.map(fmtExact), assign: e => `m = mat3(${e.replace(/^vec9\((.*)\)$/, '$1')});` },
+        { len: 3, get: k => fx(L[k].t, 0, fmtExact), assign: e => `t = ${e};` },
+        { len: 1, get: k => [fmtIntF(L[k].c0)], assign: e => `c0 = int(${e});` },
+        { len: 1, get: k => [fmtIntF(L[k].cn)], assign: e => `cn = int(${e});` },
+        { len: 3, get: k => fx(L[k].min, 0, fmtExact), assign: e => `mn = ${e};` },
+        { len: 3, get: k => fx(L[k].max, 0, fmtExact), assign: e => `mx = ${e};` }
+      ]);
+      const st = ivec4Table(`meshStartData_${meshId}`, Array.from(I.startInstance));
+      if (tab) tab.cost = vt.cost + tri.cost + ct.cost + it.cost + st.cost;
+      dataFns = `// Malla '${label}': ${V} vértices de ${I.prototypes} piezas distintas, cada una en su propio marco
+${vt.decl}
+
+void meshVert_${meshId}(int i, out vec3 v, out vec3 n)
+{
+${vt.body}
+}
+
+${tri.glsl}
+
+// Malla '${label}': ${K} clusters (caja en el marco de su pieza, primer triángulo, cantidad)
+${ct.decl}
+
+void meshClus_${meshId}(int i, out vec3 mn, out vec3 mx, out int s, out int n)
+{
+${ct.body}
+}
+
+// Malla '${label}': ${NI} copias (p en el marco de la pieza = m * (p - t); clusters de la pieza; caja de la copia)
+${it.decl}
+
+void meshInst_${meshId}(int i, out mat3 m, out vec3 t, out int c0, out int cn, out vec3 mn, out vec3 mx)
+{
+${it.body}
+}
+
+// Malla '${label}': copia por donde arrancar en cada celda de ${G}x${G}x${G} del bounding box
+${st.decl}
+
+int meshStart_${meshId}(int i)
+{
+    ivec4 q = meshStartData_${meshId}[i >> 2];
+    int j = i & 3;
+    return ${pick('q', 'j')};
+}
+
+`;
+    }
+    return `${sm ? `// Sombreado suave de '${label}': lo anotado en el centro de normal() (espacio de la malla)
+vec3 meshP0_${meshId};
+vec3 meshN_${meshId};
+float meshD0_${meshId};
+
+` : ''}${dataFns}float ${fn}(vec3 p)
 {
     // Malla '${label}': ${I.totalTriangles} triángulos exactos como ${NI} copias de ${I.prototypes} piezas (${N} triángulos en el código)
     // Lejos del bounding box alcanza con la distancia a la caja (cota inferior: el raymarching sigue siendo seguro)
@@ -1123,7 +1466,8 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
 
   /** Devuelve { uniform, glsl }. */
   // blend: ancho extra (unidades locales) de la banda exacta, por mezclas suaves (vista exacta)
-  function generateMeshFunction(meshId, info, mode = 'grid', smoothCos = null, colorOn = false, blend = 0) {
+  // tab ("GLSL completo" en GLSL ES 3.00): { arrays } tablas como arrays const o árboles; recibe tab.cost
+  function generateMeshFunction(meshId, info, mode = 'grid', smoothCos = null, colorOn = false, blend = 0, tab = null) {
     const fn = `sdMesh_${meshId}`;
     const label = String(info?.name || meshId).replace(/[\r\n]+/g, ' ');
     const rep = meshRepresentation(info, mode);
@@ -1132,8 +1476,8 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     if (rep === 'triangles') {
       // Malla cerrada: clusters + pseudo-normales (exacto y rápido). Abierta: winding number sobre todos.
       // Con copias (info.instances): cada pieza distinta una vez + rotación y traslación por copia
-      if (info.instances && usesClusters(info)) return { uniform: null, glsl: generateMeshInstancedFunction(meshId, info, smoothCos) };
-      return { uniform: null, glsl: usesClusters(info) ? generateMeshClusterFunction(meshId, info, smoothCos, colorOn) : generateMeshTrianglesFunction(meshId, info) };
+      if (info.instances && usesClusters(info)) return { uniform: null, glsl: generateMeshInstancedFunction(meshId, info, smoothCos, tab) };
+      return { uniform: null, glsl: usesClusters(info) ? generateMeshClusterFunction(meshId, info, smoothCos, colorOn, tab) : generateMeshTrianglesFunction(meshId, info, tab) };
     }
     if (!info) {
       return {
@@ -1200,6 +1544,8 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     fmtColor,
     countMeshTriangles,
     MESH_EXACT_HELPER,
+    ARRAY_BUDGET,
+    clusterArrayCost,
     meshRepresentation,
     usesClusters,
     generateMeshFunction
