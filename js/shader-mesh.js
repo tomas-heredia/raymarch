@@ -1429,4 +1429,5 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     generateMeshFunction
   };
   window.ShaderMesh = API;
+  export default API;
   export { isValidMeshId, meshMaxDim, meshPrimitive, MESH_TRI_HELPER, NORMAL_LOOP, NORMAL_LOOP_SMOOTH, MESH_SMOOTH_HELPER, SMOOTH_COS, fmtColor, countMeshTriangles, MESH_EXACT_HELPER, ARRAY_BUDGET, clusterArrayCost, meshRepresentation, usesClusters, generateMeshFunction };

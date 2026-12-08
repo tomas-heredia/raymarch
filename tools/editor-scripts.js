@@ -1,6 +1,6 @@
 // Carga los scripts del editor en Node como lo hace el navegador (js/boot.js): primero los
-// .glsl (js/glsl-sources.js), después SCRIPTS en orden; los de MODULES con require() (Node 24
-// carga ES modules sin top-level await así), los demás como scripts clásicos.
+// .glsl (js/glsl-sources.js, script clásico), después los módulos de SCRIPTS en orden con
+// require() (Node 24 carga así los ES modules sin top-level await).
 // Todo corre en el global del proceso, con window = globalThis, como en el navegador: se puede
 // cargar una sola vez por proceso.
 //   const { createEditorContext } = require('./editor-scripts');
@@ -20,7 +20,6 @@ function readBootList(name) {
 }
 
 const scriptList = () => readBootList('SCRIPTS');
-const moduleList = () => readBootList('MODULES');
 
 function runClassic(file) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: path.join(ROOT, file) });
@@ -42,15 +41,11 @@ function createEditorContext({ until = 'js/shader-generator.js', extra = [] } = 
   for (const f of S.FILES) texts[f] = fs.readFileSync(path.join(ROOT, 'glsl', f), 'utf8');
   S.install(texts);
   const list = scriptList();
-  const modules = new Set(moduleList());
   const end = list.indexOf(until);
   if (end < 0) throw new Error(`${until} no está en js/boot.js`);
-  for (const f of [...list.slice(0, end + 1), ...extra]) {
-    if (modules.has(f)) require(path.join(ROOT, f));
-    else runClassic(f);
-  }
+  for (const f of [...list.slice(0, end + 1), ...extra]) require(path.join(ROOT, f));
   loaded = { key, ctx: { window: globalThis } };
   return loaded.ctx;
 }
 
-module.exports = { ROOT, scriptList, moduleList, createEditorContext };
+module.exports = { ROOT, scriptList, createEditorContext };

@@ -3,15 +3,16 @@
 // izquierdo (jerarquía, catálogo, globales) y el editor de código GLSL.
 // Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import { CATEGORIES, PRIMITIVES, createNode } from './sdf-library.js';
+import { buildSection, buildSliderRow, buildVec3Row, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount } from './ui-rows.js';
+import App from './app-core.js';
+import Renderer from './renderer.js';
+import Exporter from './exporter.js';
+import MeshStore from './mesh-store.js';
+
   const S = App.state;
-  const { CATEGORIES, PRIMITIVES, createNode } = window.SDFLibrary;
   const presets = window.ShaderGenerator.getPresets();
-  const Renderer = window.SDFRenderer;
-  const Exporter = window.SDFExporter;
-  const MeshStore = window.SDFMeshStore;
-  const { buildSection, buildSliderRow, buildVec3Row, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount } = window.SDFUI;
 
   function setupTopbar() {
     // Preset selector
@@ -494,4 +495,3 @@
 
 
   App.register({ setupTopbar, setupLeftTabs, switchLeftTab, setupShaderEditorEvents, renderLeftPanel });
-})();

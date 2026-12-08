@@ -2,10 +2,11 @@
 // Visor: cámara (órbita, paneo, rueda) y arrastre del gizmo sobre el canvas.
 // Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import App from './app-core.js';
+import Renderer from './renderer.js';
+
   const S = App.state;
-  const Renderer = window.SDFRenderer;
 
   let cameraIdleTimer = null;
 
@@ -188,4 +189,3 @@
   }
 
   App.register({ setupViewportInteractions, cameraMoved });
-})();

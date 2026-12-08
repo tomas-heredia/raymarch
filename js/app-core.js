@@ -11,7 +11,6 @@
 //
 // Se carga antes que los app-*.js, y app.js al final (su init arranca todo en DOMContentLoaded).
 // ============================================================================
-window.SDFAppCore = (function () {
   const App = {
     state: {},
 
@@ -30,5 +29,6 @@ window.SDFAppCore = (function () {
       }
     },
   };
-  return App;
-})();
+  // También en window.SDFAppCore mientras haya scripts clásicos que lo lean
+  window.SDFAppCore = App;
+  export default App;

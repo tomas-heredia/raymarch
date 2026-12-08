@@ -304,6 +304,8 @@ function createSDFRuntime(gl) {
   };
 }
 
-window.SDFRuntime = { createSDFRuntime };
-
+// API del módulo. También queda en window.SDFRuntime mientras haya scripts clásicos que la lean.
+const API = { createSDFRuntime };
+window.SDFRuntime = API;
+export default API;
 export { createSDFRuntime };

@@ -3,7 +3,6 @@
 // recibe su valor y un onChange. Lo usan app.js y full-glsl-export.js (window.SDFUI).
 // ============================================================================
 
-window.SDFUI = (function () {
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -246,7 +245,8 @@ window.SDFUI = (function () {
     return row;
   }
 
-  return {
+  // API del módulo. También queda en window.SDFUI mientras haya scripts clásicos que la lean.
+  const API = {
     buildInfoRow,
     buildSection,
     buildSliderRow,
@@ -261,4 +261,6 @@ window.SDFUI = (function () {
     fmtLen,
     fmtVec
   };
-})();
+  window.SDFUI = API;
+  export default API;
+  export { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec };

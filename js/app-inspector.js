@@ -3,12 +3,13 @@
 // dominio y modificadores. Con una malla seleccionada delega en app-mesh-inspector.js.
 // Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import { PRIMITIVES } from './sdf-library.js';
+import { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } from './ui-rows.js';
+import App from './app-core.js';
+import MeshStore from './mesh-store.js';
+
   const S = App.state;
-  const { PRIMITIVES } = window.SDFLibrary;
-  const MeshStore = window.SDFMeshStore;
-  const { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } = window.SDFUI;
 
   function renderInspector() {
     const container = document.getElementById('inspectorBody');
@@ -418,4 +419,3 @@
   }
 
   App.register({ renderInspector });
-})();

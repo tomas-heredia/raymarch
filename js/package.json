@@ -1,0 +1,4 @@
+{
+  "//": "Solo marca que los .js de esta carpeta son ES modules, para Node (los tests los cargan con require). No hay dependencias ni build.",
+  "type": "module"
+}

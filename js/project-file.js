@@ -4,7 +4,6 @@
 // Sin DOM: lo usa app.js (window.SDFProjectFile), que arma el proyecto y lo aplica.
 // ============================================================================
 
-window.SDFProjectFile = (function () {
   const PROJECT_FORMAT = 'iq-sdf-project';
   const PROJECT_VERSION = 1;
   const TYPED = { Float32Array, Float64Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Uint8ClampedArray };
@@ -48,5 +47,13 @@ window.SDFProjectFile = (function () {
     return project;
   }
 
-  return { FORMAT: PROJECT_FORMAT, VERSION: PROJECT_VERSION, encode, decode };
-})();
+  // API del módulo. También queda en window.SDFProjectFile mientras haya scripts clásicos que la lean.
+  const API = {
+    FORMAT: PROJECT_FORMAT,
+    VERSION: PROJECT_VERSION,
+    encode,
+    decode
+  };
+  window.SDFProjectFile = API;
+  export default API;
+  export { encode, decode };

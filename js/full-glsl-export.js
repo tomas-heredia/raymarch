@@ -4,11 +4,10 @@
 // window.SDFFullGLSL; cargar después de shader-generator.js, mesh-store.js y ui-rows.js.
 // ============================================================================
 
-window.SDFFullGLSL = (function () {
-  const { generateMasterShader } = window.ShaderGenerator;
-  const { ARRAY_BUDGET, clusterArrayCost } = window.ShaderMesh;
-  const MeshStore = window.SDFMeshStore;
-  const { formatCount, formatBytes } = window.SDFUI;
+import { generateMasterShader } from './shader-generator.js';
+import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
+import { formatCount, formatBytes } from './ui-rows.js';
+import MeshStore from './mesh-store.js';
 
   // --------------------------------------------------------------------------
   // "GLSL completo": el shader de la escena sin texturas. Calidad primero: cada malla va como sus
@@ -185,7 +184,8 @@ void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
     return { code, msg, kind, target: shadertoy ? 'shadertoy' : 'webgl1' };
   }
 
-  return {
+  // API del módulo. También queda en window.SDFFullGLSL mientras haya scripts clásicos que la lean.
+  const API = {
     FULL_GLSL_MAX_TRIANGLES,
     FULL_GLSL_MAX_CLUSTER_TRIANGLES,
     SYMMETRY_EXACT_REL,
@@ -195,4 +195,6 @@ void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
     symmetryForExport,
     buildFullGLSL
   };
-})();
+  window.SDFFullGLSL = API;
+  export default API;
+  export { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, FULL_GLSL_TARGETS, wrapShadertoy, symmetryForExport, buildFullGLSL };
