@@ -292,6 +292,7 @@ void main() {
 
   // Código del programa activo: si llega el mismo no se recompila (p. ej. al mover la cámara, que va en uniforms)
   let programSource = null;
+  let liveValues = []; // uLive0..2 (ver setLiveValues)
 
   function updateFragmentShader(fragSource) {
     if (!gl) return { ok: false, error: 'WebGL2 no inicializado' };
@@ -630,6 +631,11 @@ void main() {
         gl.uniform2f(gl.getUniformLocation(program, 'uCamRot'), Number(cam.yaw) || 0, Number(cam.pitch) || 0);
         gl.uniform1f(gl.getUniformLocation(program, 'uCamFov'), Number(cam.fov) || 1.0);
       }
+      // Valores en vivo de un slider (live-params.js): solo los declara la plantilla del editor
+      for (let i = 0; i < liveValues.length; i++) {
+        const loc = gl.getUniformLocation(program, 'uLive' + i);
+        if (loc) gl.uniform1f(loc, liveValues[i]);
+      }
 
       if (bbLoc && fboTextures[prevFboIdx]) {
         gl.activeTexture(gl.TEXTURE0);
@@ -662,6 +668,8 @@ void main() {
     init,
     resize,
     updateFragmentShader,
+    // Valores de los uniforms uLive0..N de la plantilla en vivo de app.js ([] = ninguno)
+    setLiveValues: (values) => { liveValues = values ? values.slice() : []; },
     renderFrame,
     hitTestGizmo,
     getScreenHandles: () => screenHandles,

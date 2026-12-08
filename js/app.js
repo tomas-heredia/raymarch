@@ -10,6 +10,7 @@ window.SDFApp = (function () {
   const MeshStore = window.SDFMeshStore;
   const ProjectFile = window.SDFProjectFile;
   const FullGLSL = window.SDFFullGLSL;
+  const LiveParams = window.SDFLiveParams;
   const { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, symmetryForExport } = FullGLSL;
   const { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } = window.SDFUI;
 
@@ -22,6 +23,8 @@ window.SDFApp = (function () {
   let manualEditMode = false;
   let currentShaderCode = '';   // lo que se muestra, copia y exporta (cámara como literales)
   let renderCode = '';          // lo que compila el editor (cámara en uniforms)
+  let liveTemplate = null;      // plantilla con los números del slider en uniforms (live-params.js)
+  let liveBase = null;          // escena del cambio anterior, para ver qué números cambiaron
   let cameraIdleTimer = null;
   let leftTab = 'hierarchy'; // 'hierarchy' | 'catalog' | 'globals'
 
@@ -263,6 +266,7 @@ window.SDFApp = (function () {
       scheduleHistoryCommit();
       updateHistoryButtons();
     }
+    let res;
     if (!manualEditMode) {
       const meshes = getMeshShaderInfos();
       currentShaderCode = generateMasterShader(scene, { meshes });
@@ -272,13 +276,17 @@ window.SDFApp = (function () {
         const area = document.getElementById('shaderCodeArea');
         if (area) area.value = currentShaderCode;
       }
+      // Un slider que se arrastra no recompila: sus números van en uniforms (compileEditorShader)
+      res = compileEditorShader(meshes);
     } else {
       const area = document.getElementById('shaderCodeArea');
       if (area) currentShaderCode = area.value;
       renderCode = currentShaderCode;
+      liveTemplate = null;
+      liveBase = null;
+      Renderer.setLiveValues([]);
+      res = Renderer.updateFragmentShader(renderCode);
     }
-
-    const res = Renderer.updateFragmentShader(renderCode);
     const errBanner = document.getElementById('shaderErrorBanner');
     const dot = document.getElementById('shaderStatusDot');
     const statusTxt = document.getElementById('shaderStatusText');
@@ -309,6 +317,34 @@ window.SDFApp = (function () {
     }
 
     updateCameraHud();
+  }
+
+  // Compila renderCode, salvo que alcance con cambiar uniforms. Arrastrar un slider cambia un solo
+  // número: la primera vez se compila una plantilla con ese número en un uniform (uLive0..2) y los
+  // eventos siguientes solo pasan el valor, sin recompilar. matches() exige que la plantilla con los
+  // valores actuales sea, texto por texto, renderCode: lo que se ve es lo mismo que compilarlo.
+  function compileEditorShader(meshes) {
+    const prev = liveBase;
+    liveBase = JSON.parse(JSON.stringify(scene));
+    if (liveTemplate && LiveParams.matches(liveTemplate, scene, renderCode)) {
+      Renderer.setLiveValues(LiveParams.currentValues(liveTemplate, scene));
+      return { ok: true, live: true };
+    }
+    const paths = LiveParams.changedNumbers(prev, scene);
+    if (paths) {
+      const tpl = LiveParams.buildTemplate(scene, paths, s => generateMasterShader(s, { meshes, cameraUniforms: true }));
+      if (tpl && LiveParams.matches(tpl, scene, renderCode)) {
+        const res = Renderer.updateFragmentShader(tpl.code);
+        if (res.ok) {
+          liveTemplate = tpl;
+          Renderer.setLiveValues(LiveParams.currentValues(tpl, scene));
+          return res;
+        }
+      }
+    }
+    liveTemplate = null;
+    Renderer.setLiveValues([]);
+    return Renderer.updateFragmentShader(renderCode);
   }
 
   function updateCameraHud() {
