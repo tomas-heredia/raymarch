@@ -18,10 +18,8 @@
 //
 // Puro: sin DOM ni WebGL. Lo usa app.js; lo prueba tools/test-live-params.js.
 // ============================================================================
-(function () {
-  'use strict';
 
-  const { fmt } = window.SDFLibrary;
+import { fmt } from './sdf-library.js';
 
   const MAX_LIVE = 3;
 
@@ -151,7 +149,8 @@
     return toLiterals(template.body, values) === literalCode;
   }
 
-  window.SDFLiveParams = {
+  // API del módulo. También queda en window.SDFLiveParams mientras haya scripts clásicos que la lean.
+  const API = {
     MAX_LIVE,
     changedNumbers,
     buildTemplate,
@@ -162,4 +161,5 @@
     setPath,
     toLiterals,
   };
-})();
+  window.SDFLiveParams = API;
+  export { MAX_LIVE, changedNumbers, buildTemplate, matches, currentValues, samePaths, getPath, setPath, toLiterals };

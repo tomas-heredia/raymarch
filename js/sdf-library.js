@@ -6,7 +6,6 @@
 // en js/primitives/<categoría>.js (ver receta en CLAUDE.md).
 // ============================================================================
 
-window.SDFLibrary = (function () {
 
   // --------------------------------------------------------------------------
   // Categorías (pestañas del catálogo). Cada una tiene su archivo en js/primitives/.
@@ -344,7 +343,8 @@ window.SDFLibrary = (function () {
     };
   }
 
-  return {
+  // API del módulo. También queda en window.SDFLibrary mientras haya scripts clásicos que la lean.
+  const API = {
     GLSL_HELPERS,
     CATEGORIES,
     PRIMITIVES,
@@ -357,4 +357,5 @@ window.SDFLibrary = (function () {
     Arg,
     Post
   };
-})();
+  window.SDFLibrary = API;
+  export { GLSL_HELPERS, CATEGORIES, PRIMITIVES, fmt, createNode, registerHelper, resolveHelpers, registerPrimitive, P, Arg, Post };
