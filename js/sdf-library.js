@@ -168,7 +168,7 @@ window.SDFLibrary = (function () {
    * def = {
    *   key, name, category, iqName,
    *   params: [P(...)],
-   *   glsl:   'float sdAlgo(vec3 p, ...) {...}'   (el nombre se lee de acá)
+   *   glsl?:  'float sdAlgo(vec3 p, ...) {...}'   (si falta: el bloque "// @key" de glsl/primitives/*.glsl; el nombre se lee de acá)
    *   args:   [Arg.*, 'paramId', ...]              (argumentos después de p)
    *   deps?:  ['dot2_vec3', ...]                    (helpers que usa el glsl)
    *   post?:  Post.* | (expr, params) => string
@@ -186,7 +186,8 @@ window.SDFLibrary = (function () {
       problems.push(`categoría desconocida '${def.category}' (opciones: ${CATEGORIES.map(c => c.id).join(', ')})`);
     }
 
-    const glsl = def.glsl || '';
+    // El GLSL viene del bloque "// @key" de glsl/primitives/<categoría>.glsl (o de def.glsl)
+    const glsl = def.glsl || (key && window.SDFGLSL && window.SDFGLSL.has(key) ? window.SDFGLSL.get(key) : '');
     const m = glsl.match(/^\s*float\s+(\w+)\s*\(/);
     const funcName = def.funcName || (m && m[1]);
     if (!funcName) {

@@ -1,37 +1,8 @@
 // ============================================================================
-// Arranque del editor: lee los .glsl (js/glsl-sources.js) y después carga los scripts del
-// editor en este orden. Necesita un servidor local (fetch no lee archivos desde file://).
-// Los tests de Node leen esta misma lista (tools/editor-scripts.js): un script nuevo va acá.
+// Arranque del editor: lee los .glsl y carga todos los scripts (js/boot.js). Si falla,
+// muestra el motivo en la página; desde file:// explica cómo levantar el servidor local.
 // ============================================================================
-
-const SCRIPTS = [
-  'js/sdf-library.js',
-  'js/primitives/basic.js',
-  'js/primitives/cylinders.js',
-  'js/primitives/torus-spheres.js',
-  'js/primitives/polyhedra.js',
-  'js/shader-mesh.js',
-  'js/shader-generator.js',
-  'js/live-params.js',
-  'js/sdf-runtime.js',
-  'js/renderer.js',
-  'js/exporter.js',
-  'js/mesh-store.js',
-  'js/sdf-baker.js',
-  'js/ui-rows.js',
-  'js/project-file.js',
-  'js/full-glsl-export.js',
-  'js/app-core.js',
-  'js/app-history.js',
-  'js/app-meshes.js',
-  'js/app-mesh-inspector.js',
-  'js/app-inspector.js',
-  'js/app-panels.js',
-  'js/app-viewport.js',
-  'js/app.js',
-];
-
-const ROOT = new URL('../', import.meta.url);
+import { bootEditor } from './boot.js';
 
 function showStartupError(message) {
   const box = document.createElement('div');
@@ -41,32 +12,11 @@ function showStartupError(message) {
   document.body.appendChild(box);
 }
 
-// Los scripts se agregan todos juntos con async = false: el navegador los descarga en paralelo
-// y los ejecuta en el orden en que se agregaron.
-function loadScripts(list) {
-  return Promise.all(list.map(src => new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = new URL(src, ROOT).href;
-    s.async = false;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error(`no se pudo cargar ${src}`));
-    document.head.appendChild(s);
-  })));
-}
-
 try {
-  const texts = {};
-  await Promise.all(window.SDFGLSL.FILES.map(async f => {
-    const res = await fetch(new URL('glsl/' + f, ROOT));
-    if (!res.ok) throw new Error(`glsl/${f}: HTTP ${res.status}`);
-    texts[f] = await res.text();
-  }));
-  window.SDFGLSL.install(texts);
-  await loadScripts(SCRIPTS);
+  await bootEditor();
 } catch (err) {
   console.error('[main] Error al arrancar el editor:', err);
-  const fromFile = location.protocol === 'file:';
-  showStartupError(fromFile
+  showStartupError(location.protocol === 'file:'
     ? 'El editor necesita un servidor local: abrí una terminal en la carpeta del editor, corré ' +
       '"php -S 127.0.0.1:8765" y entrá a http://127.0.0.1:8765/index.html'
     : `No se pudo arrancar el editor: ${err.message}`);

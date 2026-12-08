@@ -24,14 +24,10 @@
   <tbody></tbody>
 </table>
 
-<script src="../js/sdf-library.js"></script>
-<script src="../js/primitives/basic.js"></script>
-<script src="../js/primitives/cylinders.js"></script>
-<script src="../js/primitives/torus-spheres.js"></script>
-<script src="../js/primitives/polyhedra.js"></script>
-<script src="../js/shader-mesh.js"></script>
-<script src="../js/shader-generator.js"></script>
-<script>
+<script src="../js/glsl-sources.js"></script>
+<script type="module">
+import { bootEditor } from '../js/boot.js';
+await bootEditor({ until: 'js/shader-generator.js' }); // lee los .glsl y carga el generador
 // ============================================================================
 // Herramienta de desarrollo (no forma parte del editor): mide cuánto tarda en
 // compilar el GLSL completo con la malla como triángulos, en dos formatos:

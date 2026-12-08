@@ -1,5 +1,5 @@
-// Carga los scripts del editor en un contexto de Node como lo hace el navegador (js/main.js):
-// primero los .glsl (js/glsl-sources.js), después los scripts en el orden de main.js.
+// Carga los scripts del editor en un contexto de Node como lo hace el navegador (js/boot.js):
+// primero los .glsl (js/glsl-sources.js), después los scripts en el orden de SCRIPTS.
 //   const { createEditorContext } = require('./editor-scripts');
 //   const ctx = createEditorContext({ until: 'js/shader-generator.js', extra: ['js/live-params.js'] });
 const fs = require('fs');
@@ -8,11 +8,11 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 
-// La lista SCRIPTS de js/main.js
+// La lista SCRIPTS de js/boot.js
 function scriptList() {
-  const src = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
-  const m = /const SCRIPTS = \[([\s\S]*?)\];/.exec(src);
-  if (!m) throw new Error('no se encontró SCRIPTS en js/main.js');
+  const src = fs.readFileSync(path.join(ROOT, 'js/boot.js'), 'utf8');
+  const m = /export const SCRIPTS = \[([\s\S]*?)\];/.exec(src);
+  if (!m) throw new Error('no se encontró SCRIPTS en js/boot.js');
   return [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]);
 }
 
@@ -31,7 +31,7 @@ function createEditorContext({ until = 'js/shader-generator.js', extra = [] } = 
   S.install(texts);
   const list = scriptList();
   const end = list.indexOf(until);
-  if (end < 0) throw new Error(`${until} no está en js/main.js`);
+  if (end < 0) throw new Error(`${until} no está en js/boot.js`);
   for (const f of list.slice(0, end + 1)) run(ctx, f);
   for (const f of extra) run(ctx, f);
   return ctx;
