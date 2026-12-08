@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Goldens · compilar en WebGL</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; background: #111; color: #ddd; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { border: 1px solid #444; padding: 4px 10px; text-align: right; vertical-align: top; }
+  td:first-child, th:first-child { text-align: left; }
+  th { background: #222; }
+  .bad { color: #f66; } .ok { color: #6f6; } .wait { color: #aaa; }
+  pre { margin: 4px 0 0; max-width: 70ch; white-space: pre-wrap; text-align: left; color: #f99; font-size: 12px; }
+  button { font-size: 14px; padding: 6px 14px; }
+  #summary { font-weight: 600; margin-left: 10px; }
+</style>
+</head>
+<body>
+<h2>Goldens: ¿compilan todos en WebGL?</h2>
+<p>Herramienta de desarrollo. Compila en WebGL2 cada shader de <code>tools/golden-dump/</code>, que escribe
+<code>node tools/test-golden-shaders.js --dump</code> (todos los casos, también los de más de 100 KB que en
+<code>tools/golden/</code> quedan solo como hash). Los <code>-shadertoy</code> se envuelven como lo hace Shadertoy;
+el resto se compila con el vertex shader de su versión (1.00 o 3.00). Va de chico a grande, de a uno y sin trabar
+la página (<code>KHR_parallel_shader_compile</code>); cada uno lleva un comentario distinto para que ANGLE no use
+su caché y el tiempo sea real. Se corta si uno pasa de <code>?stop=</code> ms (60000 por defecto) o si se pierde el
+contexto. <code>?only=texto</code> compila solo los casos cuyo nombre lo contiene.</p>
+<button id="run">▶ Compilar</button> <button id="stop" disabled>■ Parar</button><span id="summary"></span>
+<table>
+  <thead><tr><th>Caso</th><th>KB</th><th>Versión</th><th>Compilar (ms)</th><th>Resultado</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script src="../js/glsl-sources.js"></script>
+<script type="module">
+import { bootEditor } from '../js/boot.js';
+await bootEditor({ until: 'js/full-glsl-export.js' }); // wrapShadertoy (lo que Shadertoy agrega)
+const { wrapShadertoy } = await import('../js/full-glsl-export.js');
+
+const qs = new URLSearchParams(location.search);
+const STOP = Number(qs.get('stop')) || 60000;
+const ONLY = qs.get('only');
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const VS300 = '#version 300 es\nin vec2 position;\nvoid main() { gl_Position = vec4(position, 0.0, 1.0); }';
+const VS100 = 'attribute vec2 position;\nvoid main() { gl_Position = vec4(position, 0.0, 1.0); }';
+
+const canvas = document.createElement('canvas');
+canvas.width = canvas.height = 8;
+const gl = canvas.getContext('webgl2');
+const par = gl && gl.getExtension('KHR_parallel_shader_compile');
+let lost = false, stopRequested = false;
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+
+// Compila y enlaza sin trabar la página. { ok, ms, log }
+async function compile(frag) {
+  const v = frag.replace(/^\s+/, '').startsWith('#version 300 es') ? VS300 : VS100;
+  const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const t0 = performance.now();
+  const vs = mk(gl.VERTEX_SHADER, v), fs = mk(gl.FRAGMENT_SHADER, frag);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (par) {
+    while (!gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) {
+      if (lost) return { ok: false, ms: performance.now() - t0, log: 'se perdió el contexto WebGL' };
+      if (performance.now() - t0 > STOP) return { ok: false, ms: performance.now() - t0, log: `pasó de ${STOP} ms`, timeout: true };
+      await nextFrame();
+    }
+  }
+  const ok = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
+  const ms = performance.now() - t0;
+  const log = ok ? '' : (gl.getShaderInfoLog(fs) || gl.getShaderInfoLog(vs) || gl.getProgramInfoLog(prog) || 'error sin mensaje');
+  gl.deleteProgram(prog); gl.deleteShader(vs); gl.deleteShader(fs);
+  return { ok, ms, log };
+}
+
+async function run() {
+  $('run').disabled = true; $('stop').disabled = false; stopRequested = false;
+  $('rows').innerHTML = ''; $('summary').textContent = '';
+  if (!gl) { $('summary').textContent = 'Este navegador no tiene WebGL2.'; return; }
+  let index;
+  try {
+    const res = await fetch('golden-dump/index.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    index = await res.json();
+  } catch (e) {
+    $('summary').textContent = 'No está tools/golden-dump/: corré "node tools/test-golden-shaders.js --dump".';
+    $('summary').className = 'bad'; $('run').disabled = false; $('stop').disabled = true;
+    return;
+  }
+  const list = index.filter(c => !ONLY || c.name.includes(ONLY)).sort((a, b) => a.bytes - b.bytes);
+  let okCount = 0, failCount = 0, done = 0;
+  for (const c of list) {
+    if (stopRequested || lost) break;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(c.name)}</td><td>${(c.bytes / 1024).toFixed(1)}</td><td></td><td></td><td class="wait">compilando…</td>`;
+    $('rows').appendChild(tr);
+    tr.scrollIntoView({ block: 'nearest' });
+    await nextFrame();
+    let code = await (await fetch('golden-dump/' + encodeURIComponent(c.name) + '.glsl', { cache: 'no-store' })).text();
+    if (c.shadertoy) code = wrapShadertoy(code);
+    code += `\n// sin caché ${Date.now()} ${Math.random()}\n`;
+    const r = await compile(code);
+    done++;
+    tr.cells[2].textContent = c.shadertoy ? 'Shadertoy' : code.replace(/^\s+/, '').startsWith('#version 300 es') ? '3.00' : '1.00';
+    tr.cells[3].textContent = Math.round(r.ms);
+    tr.cells[4].className = r.ok ? 'ok' : 'bad';
+    tr.cells[4].innerHTML = r.ok ? 'OK' : `FALLÓ<pre>${esc(r.log.slice(0, 1200))}</pre>`;
+    if (r.ok) okCount++; else failCount++;
+    $('summary').textContent = `${done} de ${list.length}: ${okCount} OK${failCount ? `, ${failCount} fallaron` : ''}`;
+    if (r.timeout) break; // no seguir con los más grandes
+  }
+  const complete = done === list.length;
+  $('summary').textContent = (failCount ? `${failCount} de ${done} fallaron` : `OK: ${okCount} compilan`) +
+    (complete ? '' : ` (cortado en ${done} de ${list.length}${lost ? ': se perdió el contexto' : ''})`);
+  $('summary').className = failCount || !complete ? 'bad' : 'ok';
+  window.goldenCompileResult = { ok: !failCount && complete, okCount, failCount, done, total: list.length,
+    rows: [...$('rows').rows].map(r => ({ name: r.cells[0].textContent, ms: Number(r.cells[3].textContent), result: r.cells[4].textContent.slice(0, 200) })) };
+  $('run').disabled = false; $('stop').disabled = true;
+}
+
+$('run').addEventListener('click', run);
+$('stop').addEventListener('click', () => { stopRequested = true; });
+if (qs.has('auto')) run();
+</script>
+</body>
+</html>

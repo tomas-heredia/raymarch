@@ -3,3 +3,6 @@ tools/golden/*.actual.glsl
 # Archivos grandes o generados que no van al repo
 samples/Skeleton_Hand.obj
 samples/sdf-shader-completo.frag
+
+# Volcado de los goldens para tools/golden-compile.html (node tools/test-golden-shaders.js --dump)
+tools/golden-dump/
