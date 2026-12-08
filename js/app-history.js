@@ -1,13 +1,14 @@
 // ============================================================================
 // Deshacer / rehacer y proyectos (.sdfproj). Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import { formatBytes } from './ui-rows.js';
+import App from './app-core.js';
+import Renderer from './renderer.js';
+import MeshStore from './mesh-store.js';
+import ProjectFile from './project-file.js';
+
   const S = App.state;
-  const Renderer = window.SDFRenderer;
-  const MeshStore = window.SDFMeshStore;
-  const ProjectFile = window.SDFProjectFile;
-  const { formatBytes } = window.SDFUI;
 
   // --------------------------------------------------------------------------
   // Deshacer / rehacer (Ctrl+Z, Ctrl+Shift+Z o Ctrl+Y). Toda mutación de la escena termina en
@@ -167,4 +168,3 @@
   }
 
   App.register({ commitHistory, noteSceneChanged, undo, redo, saveProject, setupHistoryAndProject });
-})();

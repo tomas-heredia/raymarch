@@ -8,7 +8,6 @@
 // No toca SDFMeshStore ni el renderer: avisa por callbacks y app.js decide.
 // ============================================================================
 
-window.SDFBaker = (function () {
   const jobs = new Map(); // `${kind}:${meshId}` -> { worker, jobId }
   let nextJobId = 1;
 
@@ -88,7 +87,8 @@ window.SDFBaker = (function () {
     run('train', meshId, { positions, width, hidden, iterations, edgeFraction, closeHoles }, [positions.buffer], callbacks);
   }
 
-  return {
+  // API del módulo. También queda en window.SDFBaker mientras haya scripts clásicos que la lean.
+  const API = {
     bake,
     train,
     cancel: meshId => cancelJob('bake', meshId),
@@ -96,4 +96,6 @@ window.SDFBaker = (function () {
     isBaking: meshId => jobs.has(`bake:${meshId}`),
     isTraining: meshId => jobs.has(`train:${meshId}`)
   };
-})();
+  window.SDFBaker = API;
+  export default API;
+  export { bake, train };

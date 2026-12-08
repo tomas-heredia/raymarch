@@ -162,4 +162,5 @@ import { fmt } from './sdf-library.js';
     toLiterals,
   };
   window.SDFLiveParams = API;
+  export default API;
   export { MAX_LIVE, changedNumbers, buildTemplate, matches, currentValues, samePaths, getPath, setPath, toLiterals };

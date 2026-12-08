@@ -2,15 +2,16 @@
 // Mallas importadas: importar, hornear el SDF, entrenar la red, encuadrar, la info que recibe el
 // generador, "GLSL completo" y agregar nodos malla. Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import { createNode } from './sdf-library.js';
+import { formatCount, formatBytes, fmtLen } from './ui-rows.js';
+import App from './app-core.js';
+import Renderer from './renderer.js';
+import MeshStore from './mesh-store.js';
+import FullGLSL from './full-glsl-export.js';
+
   const S = App.state;
-  const { createNode } = window.SDFLibrary;
-  const Renderer = window.SDFRenderer;
-  const MeshStore = window.SDFMeshStore;
-  const FullGLSL = window.SDFFullGLSL;
   const { FULL_GLSL_MAX_CLUSTER_TRIANGLES } = FullGLSL;
-  const { formatCount, formatBytes, fmtLen } = window.SDFUI;
 
   const LARGE_MESH_TRIANGLES = 500000;
   let meshImportModulePromise = null;
@@ -511,4 +512,3 @@
     addMeshNodeToScene, sdfBadgeHtml, setFullGLSLTarget,
     LARGE_MESH_TRIANGLES, // constante: el inspector de malla avisa por encima de esto
   });
-})();

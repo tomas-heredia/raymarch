@@ -5,7 +5,6 @@
 // No depende de three.js: los triángulos llegan ya parseados desde mesh-import.js.
 // ============================================================================
 
-window.SDFMeshStore = (function () {
   const meshes = [];   // en orden de importación
   const listeners = [];
 
@@ -348,7 +347,8 @@ window.SDFMeshStore = (function () {
     if (st.view === 'grid' || (st.view === 'neural' && mesh.neural.status === 'ready')) mesh.view = st.view;
   }
 
-  return {
+  // API del módulo. También queda en window.SDFMeshStore mientras haya scripts clásicos que la lean.
+  const API = {
     add,
     serialize,
     remove,
@@ -374,4 +374,6 @@ window.SDFMeshStore = (function () {
     onChange: fn => listeners.push(fn),
     computeBBox
   };
-})();
+  window.SDFMeshStore = API;
+  export default API;
+  export { add, serialize, remove, get, setUpAxis, setSdfResolution, setSdf, setNeural, setNeuralQuality, setView, setShading, setSymmetryExport, setInstanceExport, setTextureExport, setCloseHoles, setColorMode, getEditorPositions, getEditorNormals, getLocalPositions, SDF_RESOLUTIONS, NEURAL_QUALITIES, computeBBox };

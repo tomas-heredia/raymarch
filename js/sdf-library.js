@@ -358,4 +358,5 @@
     Post
   };
   window.SDFLibrary = API;
+  export default API;
   export { GLSL_HELPERS, CATEGORIES, PRIMITIVES, fmt, createNode, registerHelper, resolveHelpers, registerPrimitive, P, Arg, Post };

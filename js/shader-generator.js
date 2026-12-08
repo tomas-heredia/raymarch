@@ -1073,4 +1073,5 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
     countMeshTriangles
   };
   window.ShaderGenerator = API;
+  export default API;
   export { hexToVec3, generateMasterShader, getPresets, countMeshTriangles };

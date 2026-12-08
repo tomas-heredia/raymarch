@@ -4,12 +4,11 @@
 // interfaz está en los app-*.js (ver app-core.js).
 // ============================================================================
 
-window.SDFApp = (function () {
-  const App = window.SDFAppCore; // estado y funciones compartidas con los app-*.js
-  const { generateMasterShader, getPresets } = window.ShaderGenerator;
-  const Renderer = window.SDFRenderer;
-  const MeshStore = window.SDFMeshStore;
-  const LiveParams = window.SDFLiveParams;
+import { generateMasterShader, getPresets } from './shader-generator.js';
+import App from './app-core.js'; // estado y funciones compartidas con los app-*.js
+import Renderer from './renderer.js';
+import MeshStore from './mesh-store.js';
+import LiveParams from './live-params.js';
 
   const presets = getPresets();
   let scene = JSON.parse(JSON.stringify(presets.base_user));
@@ -204,8 +203,10 @@ window.SDFApp = (function () {
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
   else init();
 
-  return {
+  // API del módulo. También queda en window.SDFApp mientras haya scripts clásicos que la lean.
+  const API = {
     getScene: () => scene,
     getShaderCode: () => currentShaderCode
   };
-})();
+  window.SDFApp = API;
+  export default API;

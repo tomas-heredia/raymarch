@@ -13,11 +13,9 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-// Como en el navegador: window = globalThis; sdf-runtime.js es un ES module (require lo carga),
-// exporter.js todavía un script clásico. btoa ya existe en Node.
+// Como en el navegador: window = globalThis; los ES modules se cargan con require(). btoa ya existe en Node.
 globalThis.window = globalThis;
-require(path.join(ROOT, 'js/sdf-runtime.js'));
-vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js/exporter.js'), 'utf8'), { filename: 'js/exporter.js' });
+require(path.join(ROOT, 'js/exporter.js')); // importa sdf-runtime.js
 const ctx = { window: globalThis };
 const { generateStandaloneHTML } = ctx.window.SDFExporter;
 const runtimeSource = ctx.window.SDFRuntime.createSDFRuntime.toString();

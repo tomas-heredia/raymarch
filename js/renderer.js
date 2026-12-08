@@ -4,7 +4,8 @@
 // Compilar, texturas de mallas y dibujar: sdf-runtime.js (el mismo código que el HTML exportado)
 // ============================================================================
 
-window.SDFRenderer = (function () {
+import { createSDFRuntime } from './sdf-runtime.js';
+
   let gl = null;
   let glCanvas = null;
   let gizmoCanvas = null;
@@ -40,7 +41,7 @@ window.SDFRenderer = (function () {
       console.error('WebGL2 no soportado');
       return false;
     }
-    runtime = window.SDFRuntime.createSDFRuntime(gl);
+    runtime = createSDFRuntime(gl);
 
     resize();
     window.addEventListener('resize', resize);
@@ -412,7 +413,8 @@ window.SDFRenderer = (function () {
     renderGizmo(scene, selectedNode, meshBoxes);
   }
 
-  return {
+  // API del módulo. También queda en window.SDFRenderer mientras haya scripts clásicos que la lean.
+  const API = {
     init,
     resize,
     updateFragmentShader,
@@ -441,4 +443,6 @@ window.SDFRenderer = (function () {
     uploadMeshTexture,
     deleteMeshTexture
   };
-})();
+  window.SDFRenderer = API;
+  export default API;
+  export { init, resize, updateFragmentShader, renderFrame, hitTestGizmo, setInteractive, uploadMeshSdf, deleteMeshSdf, getMaxTextureSize, uploadMeshTexture, deleteMeshTexture };

@@ -2,14 +2,15 @@
 // Inspector de una malla importada y la lista "Mallas importadas" del panel izquierdo.
 // Parte de la interfaz (ver app-core.js).
 // ============================================================================
-(function () {
-  const App = window.SDFAppCore;
+
+import { buildInfoRow, buildSection, buildTextRow, buildSelectRow, buildCheckboxRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } from './ui-rows.js';
+import App from './app-core.js';
+import Renderer from './renderer.js';
+import MeshStore from './mesh-store.js';
+import FullGLSL from './full-glsl-export.js';
+
   const S = App.state;
-  const Renderer = window.SDFRenderer;
-  const MeshStore = window.SDFMeshStore;
-  const FullGLSL = window.SDFFullGLSL;
   const { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, symmetryForExport } = FullGLSL;
-  const { buildInfoRow, buildSection, buildTextRow, buildSelectRow, buildCheckboxRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } = window.SDFUI;
 
   function buildMeshListSection() {
     const meshes = MeshStore.list();
@@ -342,4 +343,3 @@
 
 
   App.register({ buildMeshListSection, renderMeshInspector });
-})();

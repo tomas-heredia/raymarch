@@ -6,7 +6,8 @@
 // (2D array RGBA8, uMeshTex_<id>). It draws with the editor's own runtime (sdf-runtime.js).
 // ============================================================================
 
-window.SDFExporter = (function () {
+import { createSDFRuntime } from './sdf-runtime.js';
+
 
   // Float32 -> half float (IEEE 754 binary16), redondeo al más cercano con empates a par.
   const f32 = new Float32Array(1);
@@ -75,7 +76,7 @@ window.SDFExporter = (function () {
       exact: t.exact ? { width: t.exact.width, height: t.exact.height, b64: float32ToBase64(t.exact.data) } : null,
       colors: t.colors ? { width: t.colors.width, height: t.colors.height, layers: t.colors.layers, b64: bytesToBase64(t.colors.pixels) } : null
     })));
-    const runtimeSource = window.SDFRuntime.createSDFRuntime.toString();
+    const runtimeSource = createSDFRuntime.toString();
 
     return `<!DOCTYPE html>
 <html lang="es">
@@ -166,9 +167,12 @@ ${shaderCode}
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  return {
+  // API del módulo. También queda en window.SDFExporter mientras haya scripts clásicos que la lean.
+  const API = {
     generateStandaloneHTML,
     downloadStandaloneHTML,
     toHalf // expuesto para pruebas
   };
-})();
+  window.SDFExporter = API;
+  export default API;
+  export { generateStandaloneHTML, downloadStandaloneHTML, toHalf };
