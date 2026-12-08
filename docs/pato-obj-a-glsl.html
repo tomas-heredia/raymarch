@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Del OBJ al GLSL</title>
+<meta name="claude:search" content="Explicación ilustrada de cómo un editor de raymarching convierte una malla OBJ en una función de distancia con signo y la exporta como GLSL puro, para WebGL1 o Shadertoy. Sigue a un pato de goma por cada paso: importar, soldar, BVH, grilla, raymarching y export, con figuras que se pueden girar. Cierra con cómo está organizado el código del editor.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -116,6 +117,7 @@ footer{color:var(--soft);font-size:15px}
         <li><a href="#rayo">Marchar el rayo</a></li>
         <li><a href="#export">GLSL completo</a></li>
         <li><a href="#salida">El archivo</a></li>
+        <li><a href="#codigo">El código</a></li>
       </ol>
     </div>
     <figure>
@@ -126,7 +128,7 @@ footer{color:var(--soft);font-size:15px}
 </header>
 
 <nav class="toc" aria-label="Secciones"><div class="scroll">
-  <a href="#leer">1 · OBJ</a><a href="#ubicar">2 · Ubicar</a><a href="#soldar">3 · Soldar</a><a href="#signo">4 · Signo</a><a href="#arbol">5 · BVH</a><a href="#grilla">6 · Grilla</a><a href="#rayo">7 · Raymarching</a><a href="#export">8 · GLSL completo</a><a href="#salida">9 · Archivo</a><a href="#glosario">Glosario</a>
+  <a href="#leer">1 · OBJ</a><a href="#ubicar">2 · Ubicar</a><a href="#soldar">3 · Soldar</a><a href="#signo">4 · Signo</a><a href="#arbol">5 · BVH</a><a href="#grilla">6 · Grilla</a><a href="#rayo">7 · Raymarching</a><a href="#export">8 · GLSL completo</a><a href="#salida">9 · Archivo</a><a href="#codigo">10 · Código</a><a href="#glosario">Glosario</a>
 </div></nav>
 
 <section class="band step"><div class="wrap">
@@ -145,7 +147,7 @@ footer{color:var(--soft);font-size:15px}
           <tr><td>3–5 · Datos exactos</td><td>Web Worker</td><td>Malla soldada, normales, BVH</td></tr>
           <tr><td>6 · Grilla</td><td>Web Worker</td><td>Distancias en una caja de vóxeles</td></tr>
           <tr><td>7 · Editor</td><td>Placa de video</td><td>La imagen, en vivo</td></tr>
-          <tr><td>8–9 · Exportar</td><td>Navegador</td><td>Un <code>.frag</code> sin texturas</td></tr>
+          <tr><td>8–9 · Exportar</td><td>Navegador</td><td>Un <code>.frag</code> sin texturas (WebGL1 o Shadertoy)</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -261,6 +263,7 @@ footer{color:var(--soft);font-size:15px}
       <p>Para cada píxel sale un rayo desde la cámara. El <dfn>raymarching</dfn> por <em>sphere tracing</em> avanza por el rayo de a saltos: en cada punto pregunta la distancia a la escena, y como nada está más cerca que eso, puede saltar exactamente esa distancia sin atravesar nada. Cuando la distancia baja de <code>det</code> (0,001) llegó a la superficie. Si se pasa de 100 unidades, o hace 100 pasos, no tocó nada.</p>
       <p><code>sdMesh_&lt;id&gt;(p)</code> responde así: lee la grilla, y si está lejos de la superficie (más de 2 × √3 × vóxel) devuelve ese valor menos el margen, un salto seguro y barato. Cerca de la superficie recorre el árbol de cajas de la textura de datos y calcula la distancia exacta a los triángulos. Por eso la superficie que se ve es la de los triángulos, sin el escalonado de la grilla.</p>
       <p>La <dfn>normal</dfn> de la superficie (para iluminar) sale de evaluar la escena en 4 puntos alrededor del impacto, en forma de tetraedro, y ver hacia dónde crece la distancia. Con sombreado suave, el primero de esos 4 llamados guarda la normal interpolada de los vértices y los otros 3 la reusan sin volver a buscar.</p>
+      <p>Compilar un shader con mallas grandes puede tardar, así que el editor evita recompilar mientras se interactúa. Al girar la cámara, su posición y ángulos entran como uniforms y no se toca el código. Al arrastrar un slider, el valor que cambia se reemplaza por un uniform (<code>uLive0</code>) en una copia del shader que se compila una sola vez; cada movimiento después solo actualiza ese número. El código que se muestra y se exporta sigue teniendo los valores escritos como números.</p>
       <p>Las uniones, restas y uniones suaves con otras formas (<dfn>CSG</dfn>) son operaciones sobre estas distancias: mínimo, máximo y mezclas. Si hay una unión suave entre mallas que se cruzan, la zona exacta se agranda según el radio de la mezcla, para que la unión no herede los facetados de la grilla.</p>
     </div>
     <div>
@@ -287,13 +290,13 @@ footer{color:var(--soft);font-size:15px}
   <h2>8. "⬇ GLSL completo" mete la malla adentro del código</h2>
   <div class="grid2">
     <div class="txt">
-      <p>El shader del editor depende de texturas que solo existen en esta página. El GLSL completo tiene que funcionar pegado en cualquier editor <dfn>WebGL1</dfn>, que habla <dfn>GLSL ES 1.00</dfn>: sin texturas propias y sin listas de valores escritas en el código. Todo dato tiene que estar escrito como código.</p>
+      <p>El shader del editor depende de texturas que solo existen en esta página. El GLSL completo no puede usarlas: todo dato tiene que estar escrito como código. Hay dos destinos, elegidos en el selector junto al botón. <strong>WebGL1</strong> habla <dfn>GLSL ES 1.00</dfn>, que no admite listas con valores escritas en el código. <strong>Shadertoy</strong> habla GLSL ES 3.00, que sí las admite, y pone su propio encabezado: el código usa <code>mainImage</code> e <code>iTime</code>.</p>
       <p>El límite real es el tiempo de compilación. En Windows, Chrome traduce el shader a <dfn>D3D</dfn> (Direct3D) mediante ANGLE, y el compilador hace <dfn>inlining</dfn>: copia el cuerpo de cada función en cada lugar donde se la llama. También <dfn>desenrolla bucles</dfn>, es decir, copia el cuerpo una vez por vuelta cuando sabe cuántas vueltas hay. Un dato metido mal puede tardar minutos en compilar o colgar la placa. Medido en Chrome/D3D11: 1024 triángulos compilan en 9 s, 1320 en 14 s y 2048 en 28 s.</p>
       <h3>Qué forma toma cada malla</h3>
       <div class="flow" aria-label="Orden de decisión del export">
         <div class="q"><div class="ask">¿Es simétrica de verdad (giros alrededor de un eje, con o sin espejo)?</div><div class="yes">Se guarda una sola cuña y el shader pliega <em>p</em> hacia ella. El pato es simétrico de izquierda a derecha: quedaría la mitad.</div></div>
         <div class="q"><div class="ask">¿Tiene piezas cerradas repetidas (copias rotadas o trasladadas)?</div><div class="yes">Cada pieza distinta va una vez, y cada copia es una rotación + traslación.</div></div>
-        <div class="q"><div class="ask">¿Es cerrada y tiene hasta 2048 triángulos?</div><div class="yes">Triángulos exactos en clusters (lo que sigue).</div></div>
+        <div class="q"><div class="ask">¿Es cerrada y tiene hasta 2048 triángulos? (En Shadertoy, mientras sus tablas entren en el tope: unos 3000.)</div><div class="yes">Triángulos exactos en clusters (lo que sigue).</div></div>
         <div class="q"><div class="ask">¿Es abierta y tiene hasta 1000?</div><div class="yes">Todos los triángulos, con signo por winding number.</div></div>
         <div class="q"><div class="ask">¿Tiene la red neuronal entrenada?</div><div class="no">La red, aproximada. Si no está entrenada, no se exporta y se avisa.</div></div>
       </div>
@@ -317,6 +320,7 @@ footer{color:var(--soft);font-size:15px}
       <p>Se agrega una tabla de arranque de 4 × 4 × 4 celdas. Para cada celda de la caja guarda el cluster con el triángulo más cercano, así la búsqueda empieza con una distancia chica y descarta casi todo el resto.</p>
       <h3>Tablas sin listas: árboles de <code>if</code></h3>
       <p>Como GLSL ES 1.00 no admite listas con valores, cada tabla es una búsqueda binaria hecha de <code>if</code>: para un índice <em>i</em> se compara contra la mitad, después contra la mitad de la mitad, y en la hoja solo hay asignaciones. Son unas log₂(N) comparaciones por lectura, y la tabla aparece una sola vez en el código.</p>
+      <p>En Shadertoy las mismas tablas van como listas <code>const</code> empaquetadas de a 4 números por <code>vec4</code> (los índices de triángulo, de a 3 por número entero). Hasta unos 4000 elementos en toda la escena compilan a ~0,75 ms cada uno; pasando los 4096 el tiempo se dispara, así que ese es el tope. Lo que no entra vuelve a los árboles de <code>if</code>. Las funciones que leen las tablas tienen el mismo nombre en los dos destinos, así que el bucle de distancia es el mismo código.</p>
     </div>
     <figure class="card">
       <svg id="treeSvg" viewBox="0 0 560 300" role="img" aria-label="Árbol binario de if que lleva del índice i a los datos del vértice i" style="width:100%;height:auto;color:var(--ink)"></svg>
@@ -329,6 +333,7 @@ footer{color:var(--soft);font-size:15px}
     <p>Cada función de datos tiene que aparecer una sola vez, porque el compilador copiaría cada llamada. Por eso la búsqueda es un único bucle. En cada vuelta hace una de dos cosas: lee la cabecera del cluster siguiente, o evalúa un triángulo del cluster actual. Si la caja del cluster queda más lejos que la mejor distancia encontrada hasta ese momento, se saltea entera y el resultado no cambia. Los 3 vértices se leen en otro bucle de 3 vueltas alrededor de una sola llamada.</p>
     <div class="loop" aria-label="Ejemplo de vueltas del bucle"><span class="h">cluster 7</span><span class="t">tri</span><span class="t">tri</span><span class="t">tri</span><span class="t">tri</span><span class="h">cluster 8</span><span class="s">lejos</span><span class="h">cluster 9</span><span class="s">lejos</span><span class="h">cluster 10</span><span class="t">tri</span><span class="t">tri</span><span class="h">cluster 11</span><span class="s">lejos</span><span class="h">…</span></div>
     <p>Para que el compilador no desenrolle, cada bucle corta con <code>if (i &gt;= n) break;</code> donde <code>n = N + int(min(time, 0.0))</code>. Ese valor siempre vale N, pero el compilador no lo puede saber de antemano. El signo se decide igual que en el editor, con la pseudo-normal: el resultado es idéntico al de la vista exacta. Con el gorro de cocinero se evalúan unos 47 de sus 1320 triángulos por consulta.</p>
+    <p>Por la misma razón <code>de(p)</code>, la distancia a toda la escena, aparece en un solo lugar: <code>march</code> avanza el rayo y, al tocar, sigue en el mismo bucle con las 4 evaluaciones de la normal. Con <code>de</code> llamado en dos lugares (la marcha y una función <code>normal</code> aparte) el gorro de cocinero compilaba en 33 s; en uno solo, en 5 a 6 s.</p>
     <h3>Colores, texturas, simetría y copias</h3>
     <p>Con colores del archivo, cada vértice lleva también su color, y un vértice con dos colores se parte en dos. Una textura puede ir reducida a 16, 32 o 64 texels por lado como una tabla más, y se lee con mezcla bilineal: color = color base × textura. Cuesta compilación: con <code>textura.glb</code> son 3 s sin textura, 5 s a 16 y 11 s a 32.</p>
     <p>La simetría guarda una cuña y pliega el punto hacia ella con un ángulo, un módulo y un espejo. Las copias guardan cada pieza una vez; para cada copia el punto se lleva a su marco con una matriz de rotación, y el resultado es la distancia más chica de todas. Si la malla tiene demasiados triángulos, queda la <dfn>red neuronal</dfn> (SIREN): una función aprendida que aproxima la distancia con capas de senos. Se entrena en otro worker y se escribe como multiplicaciones de matrices de 4 × 4.</p>
@@ -337,9 +342,10 @@ footer{color:var(--soft);font-size:15px}
 
 <section class="band step" id="salida"><div class="wrap grid2">
   <div class="txt">
-    <h2>9. Lo que sale es un .frag de GLSL ES 1.00 listo para pegar</h2>
+    <h2>9. Lo que sale es un .frag listo para pegar</h2>
     <p>"⬇ GLSL completo" descarga <code>sdf-shader-completo.frag</code> y lo copia al portapapeles. Un aviso dice el tamaño y cómo fue cada malla: exacta, plegada por simetría, como copias o como red. Antes de escribir el código se borran las funciones de la plantilla que nadie usa.</p>
-    <p>El archivo usa <code>uniform float time</code> y <code>uniform vec2 resolution</code>, que dan los editores de shaders, y escribe <code>gl_FragColor</code>. Adentro están: la escena como valores fijos, la cámara, las tablas de la malla, <code>sdMesh_&lt;id&gt;</code> con su bucle, <code>de(p)</code> con la combinación de nodos, <code>march</code>, <code>normal</code> y <code>shade</code>.</p>
+    <p>La versión WebGL1 usa <code>uniform float time</code> y <code>uniform vec2 resolution</code>, que dan los editores de shaders, y escribe <code>gl_FragColor</code>. La de Shadertoy no declara nada de eso (Shadertoy lo agrega) y escribe en <code>fragColor</code> desde <code>mainImage</code>. Adentro están: la escena como valores fijos, la cámara, las tablas de la malla, <code>sdMesh_&lt;id&gt;</code> con su bucle, <code>de(p)</code> con la combinación de nodos, <code>march</code> (que también calcula la normal) y <code>shade</code>.</p>
+    <p>El otro export, <strong>OUTPUT</strong>, no pasa por este paso: descarga un HTML que trae el shader del editor tal cual, con la grilla, los datos exactos y las texturas de cada malla adentro, y los dibuja con el mismo código WebGL2 que usa el editor. Se ve idéntico, pero solo funciona como página.</p>
     <p>Para saber de antemano cuánto va a tardar, "⏱ Medir compilación del GLSL completo" (en el inspector de la malla) lo compila en un contexto WebGL1 aparte y mide el tiempo en tu máquina sin trabar la página.</p>
     <div class="stats" id="exportStats"></div>
   </div>
@@ -349,13 +355,38 @@ footer{color:var(--soft);font-size:15px}
   </div>
 </div></section>
 
+<section class="band step" id="codigo"><div class="wrap grid2">
+  <div class="txt">
+    <h2>10. El código del editor está en módulos, y el GLSL fijo en archivos .glsl</h2>
+    <p>Todo el editor es JavaScript sin compilar: el navegador lo carga tal cual. Cada archivo de <code>js/</code> es un <dfn>ES module</dfn>: dice con <code>import</code> qué usa de otros archivos y con <code>export</code> qué ofrece. Si un nombre está mal escrito, el error aparece al cargar la página, no recién cuando alguien aprieta un botón.</p>
+    <p>El GLSL que no depende de la escena vive en la carpeta <code>glsl/</code>: la función de cada primitiva, los helpers y las partes fijas del cálculo de mallas. Al arrancar, el editor lee esos archivos y los copia al shader carácter por carácter. Lo que se arma con datos (la escena, las tablas de cada malla, la red neuronal) se sigue escribiendo desde JavaScript.</p>
+    <p class="note">Por leer archivos al arrancar, el editor necesita un servidor local: <code>php -S 127.0.0.1:8765</code> en la carpeta del editor y después <code>http://127.0.0.1:8765/index.html</code>. Abierto con doble clic muestra esas instrucciones.</p>
+    <p>Los cambios se controlan con pruebas: los shaders generados se comparan byte por byte con copias guardadas, un test reproduce en JavaScript la distancia del GLSL contra la cuenta por fuerza bruta, y una página recorre la interfaz sola y compara cada shader con una referencia.</p>
+  </div>
+  <div class="card">
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Parte</th><th>Archivos</th><th>Qué hace</th></tr></thead>
+      <tbody>
+        <tr><td>Arranque</td><td><code>main.js</code>, <code>boot.js</code></td><td>Lee los <code>.glsl</code>, carga los módulos y arranca la interfaz</td></tr>
+        <tr><td>GLSL fijo</td><td><code>glsl/*.glsl</code></td><td>Primitivas, helpers y partes fijas de mallas</td></tr>
+        <tr><td>Generador</td><td><code>sdf-library.js</code>, <code>primitives/</code>, <code>shader-mesh.js</code>, <code>shader-generator.js</code></td><td>Arma el shader a partir de la escena. Sin DOM</td></tr>
+        <tr><td>Mallas</td><td><code>mesh-import.js</code>, <code>mesh-exact-data.js</code>, workers</td><td>Pasos 1 a 6 de este documento</td></tr>
+        <tr><td>Dibujo</td><td><code>sdf-runtime.js</code>, <code>renderer.js</code>, <code>exporter.js</code></td><td>El mismo código WebGL2 en el editor y en el HTML de OUTPUT</td></tr>
+        <tr><td>Export</td><td><code>full-glsl-export.js</code></td><td>Elige la forma de cada malla en el GLSL completo</td></tr>
+        <tr><td>Sliders en vivo</td><td><code>live-params.js</code></td><td>Cambia valores por uniforms mientras se arrastra</td></tr>
+        <tr><td>Interfaz</td><td><code>app.js</code> y <code>app-*.js</code></td><td>Paneles, inspectores, cámara, deshacer y proyectos</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</div></section>
+
 <section class="band" id="glosario"><div class="wrap">
   <h2>Glosario</h2>
   <div class="scroll"><table class="stack">
     <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
     <tbody id="gloss"></tbody>
   </table></div>
-  <footer style="margin-top:28px">Basado en el código del editor (mesh-import.js, mesh-exact-data.js, sdf-bake-worker.js, shader-mesh.js, shader-generator.js, full-glsl-export.js). Las mediciones de tiempo son de Chrome con Direct3D 11 y figuran en CLAUDE.md.</footer>
+  <footer style="margin-top:28px">Basado en el código del editor al 8 de diciembre de 2026 (mesh-import.js, mesh-exact-data.js, sdf-bake-worker.js, shader-mesh.js, shader-generator.js, full-glsl-export.js, sdf-runtime.js, live-params.js y la carpeta glsl/). Las mediciones de tiempo son de Chrome con Direct3D 11 y figuran en CLAUDE.md.</footer>
 </div></section>
 
 <script>
@@ -760,6 +791,8 @@ const GL = [
   ['Winding number', 'Cuántas veces la superficie envuelve un punto: 1 adentro, 0 afuera. Se usa para mallas abiertas.'],
   ['Simetría / cuña', 'Si la malla se repite al girarla o espejarla, se guarda una sola parte (la cuña) y el punto se pliega hacia ella.'],
   ['Copias (instancias)', 'Piezas idénticas en distinta posición. Se guarda una y para cada copia se lleva el punto a su marco.'],
+  ['Shadertoy', 'Sitio para escribir y compartir shaders. Usa GLSL ES 3.00 y agrega su propio encabezado con iTime e iResolution.'],
+  ['ES module', 'Archivo de JavaScript que declara qué importa de otros archivos y qué exporta. El navegador los carga sin pasos previos.'],
   ['Red neuronal (SIREN)', 'Función aprendida con capas de senos que aproxima la distancia. Se usa cuando la malla tiene demasiados triángulos.']
 ];
 $('gloss').innerHTML = GL.map(([a, b]) => `<tr><td data-l="Término">${a}</td><td data-l="Qué es">${b}</td></tr>`).join('');
