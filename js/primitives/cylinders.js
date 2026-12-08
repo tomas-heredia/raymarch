@@ -5,8 +5,7 @@
 // El GLSL de cada una está en glsl/primitives/cylinders.glsl (bloque "// @key").
 // ============================================================================
 
-(function () {
-  const { registerPrimitive, P, Arg, Post } = window.SDFLibrary;
+import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'infiniteCylinder',
@@ -192,4 +191,3 @@
     ],
     args: [Arg.vec3('a'), Arg.vec3('b'), 'r1', 'r2']
   });
-})();

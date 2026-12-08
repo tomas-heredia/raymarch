@@ -34,6 +34,20 @@ export const SCRIPTS = [
   'js/app.js',
 ];
 
+// Los que ya son ES modules (paso a módulos en curso): se cargan con import(), en su lugar de la
+// lista. Los demás siguen siendo scripts clásicos.
+export const MODULES = new Set([
+  'js/sdf-library.js',
+  'js/primitives/basic.js',
+  'js/primitives/cylinders.js',
+  'js/primitives/torus-spheres.js',
+  'js/primitives/polyhedra.js',
+  'js/shader-mesh.js',
+  'js/shader-generator.js',
+  'js/live-params.js',
+  'js/sdf-runtime.js',
+]);
+
 const ROOT = new URL('../', import.meta.url);
 
 // Los scripts se agregan todos juntos con async = false: el navegador los descarga en paralelo
@@ -65,5 +79,12 @@ export async function bootEditor({ until = null } = {}) {
   const end = until ? SCRIPTS.indexOf(until) : SCRIPTS.length - 1;
   if (end < 0) throw new Error(`${until} no está en SCRIPTS (js/boot.js)`);
   await readGLSL();
-  await loadScripts(SCRIPTS.slice(0, end + 1));
+  // En orden: cada módulo con import(); los clásicos seguidos, juntos (se ejecutan en orden)
+  let batch = [];
+  for (const src of SCRIPTS.slice(0, end + 1)) {
+    if (!MODULES.has(src)) { batch.push(src); continue; }
+    if (batch.length) { await loadScripts(batch); batch = []; }
+    await import(new URL(src, ROOT).href);
+  }
+  if (batch.length) await loadScripts(batch);
 }

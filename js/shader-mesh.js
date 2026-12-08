@@ -5,8 +5,7 @@
 // Lo usa shader-generator.js (window.ShaderMesh): cargar antes que él.
 // ============================================================================
 
-window.ShaderMesh = (function () {
-  const { fmt } = window.SDFLibrary;
+import { fmt } from './sdf-library.js';
 
   // --------------------------------------------------------------------------
   // Mallas importadas (nodos type === 'mesh', con node.meshId)
@@ -1410,7 +1409,8 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     };
   }
 
-  return {
+  // API del módulo. También queda en window.ShaderMesh mientras haya scripts clásicos que la lean.
+  const API = {
     isValidMeshId,
     meshMaxDim,
     meshPrimitive,
@@ -1428,4 +1428,5 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     usesClusters,
     generateMeshFunction
   };
-})();
+  window.ShaderMesh = API;
+  export { isValidMeshId, meshMaxDim, meshPrimitive, MESH_TRI_HELPER, NORMAL_LOOP, NORMAL_LOOP_SMOOTH, MESH_SMOOTH_HELPER, SMOOTH_COS, fmtColor, countMeshTriangles, MESH_EXACT_HELPER, ARRAY_BUDGET, clusterArrayCost, meshRepresentation, usesClusters, generateMeshFunction };

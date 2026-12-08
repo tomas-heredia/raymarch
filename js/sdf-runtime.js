@@ -305,3 +305,5 @@ function createSDFRuntime(gl) {
 }
 
 window.SDFRuntime = { createSDFRuntime };
+
+export { createSDFRuntime };

@@ -5,8 +5,7 @@
 // El GLSL de cada una está en glsl/primitives/polyhedra.glsl (bloque "// @key").
 // ============================================================================
 
-(function () {
-  const { registerPrimitive, P, Arg, Post } = window.SDFLibrary;
+import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'extrudedCross',
@@ -153,4 +152,3 @@
     args: [Arg.vec3('a'), Arg.vec3('b'), Arg.vec3('c'), Arg.vec3('d')],
     post: Post.thickness('th')
   });
-})();

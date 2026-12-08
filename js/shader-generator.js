@@ -3,8 +3,13 @@
 // Builds the complete Raymarching shader based on the user's base structure
 // ============================================================================
 
-window.ShaderGenerator = (function () {
-  const { GLSL_HELPERS, PRIMITIVES, fmt, createNode, resolveHelpers } = window.SDFLibrary;
+import { GLSL_HELPERS, PRIMITIVES, fmt, createNode, resolveHelpers } from './sdf-library.js';
+// Mallas importadas
+import {
+  isValidMeshId, meshMaxDim, meshPrimitive, MESH_TRI_HELPER, NORMAL_LOOP, NORMAL_LOOP_SMOOTH,
+  MESH_SMOOTH_HELPER, SMOOTH_COS, fmtColor, countMeshTriangles, MESH_EXACT_HELPER, ARRAY_BUDGET,
+  meshRepresentation, usesClusters, generateMeshFunction,
+} from './shader-mesh.js';
 
   // Helpers the master template always uses (CSG ops in de() + rotate2d for transforms/camera)
   const CORE_HELPERS = ['opSmoothUnion', 'opSmoothSubtraction', 'opSmoothIntersection', 'rotate2d'];
@@ -18,24 +23,6 @@ window.ShaderGenerator = (function () {
     return `vec3(${fmt(r)}, ${fmt(g)}, ${fmt(b)})`;
   }
 
-  // Mallas importadas: js/shader-mesh.js
-  const {
-    isValidMeshId,
-    meshMaxDim,
-    meshPrimitive,
-    MESH_TRI_HELPER,
-    NORMAL_LOOP,
-    NORMAL_LOOP_SMOOTH,
-    MESH_SMOOTH_HELPER,
-    SMOOTH_COS,
-    fmtColor,
-    countMeshTriangles,
-    MESH_EXACT_HELPER,
-    ARRAY_BUDGET,
-    meshRepresentation,
-    usesClusters,
-    generateMeshFunction
-  } = window.ShaderMesh;
 
   // coloredMeshIds: mallas cuyo color sale del archivo (meshCol_<id>, anotado en el centro de normal())
   // meshWrapped: ids de nodos malla con su propia envoltura sdMesh_<malla>_<n> (malla en varios nodos)
@@ -1078,10 +1065,12 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
     };
   }
 
-  return {
+  // API del módulo. También queda en window.ShaderGenerator mientras haya scripts clásicos que la lean.
+  const API = {
     hexToVec3,
     generateMasterShader,
     getPresets,
     countMeshTriangles
   };
-})();
+  window.ShaderGenerator = API;
+  export { hexToVec3, generateMasterShader, getPresets, countMeshTriangles };
