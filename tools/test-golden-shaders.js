@@ -20,11 +20,8 @@ const UPDATE = process.argv.includes('--update');
 const BIG = 100 * 1024;
 
 // ---------- cargar los scripts del navegador ----------
-const ctx = { window: {}, console };
-vm.createContext(ctx);
-// Mismos scripts y orden que index.html, hasta el generador (primitivas incluidas)
-const scripts = [...fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
-for (const f of scripts.slice(0, scripts.indexOf('js/shader-generator.js') + 1)) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
+// Mismos scripts y orden que js/main.js (con los .glsl), hasta el generador (primitivas incluidas)
+const ctx = require('./editor-scripts').createEditorContext({ until: 'js/shader-generator.js' });
 const { generateMasterShader, getPresets } = ctx.window.ShaderGenerator;
 const { PRIMITIVES, createNode } = ctx.window.SDFLibrary;
 const src = fs.readFileSync(path.join(ROOT, 'js/mesh-exact-data.js'), 'utf8').replace(/^export /gm, '');

@@ -8,16 +8,9 @@
 // plantilla tiene que coincidir; con valores fuera del límite del generador (negativos, muy chicos)
 // puede no coincidir, y entonces el editor recompila: se cuentan aparte, no son fallas.
 // ============================================================================
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 
-const ROOT = path.join(__dirname, '..');
-const ctx = { window: {}, console };
-vm.createContext(ctx);
-const scripts = [...fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
-for (const f of scripts.slice(0, scripts.indexOf('js/shader-generator.js') + 1)) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/live-params.js'), 'utf8'), ctx, { filename: 'js/live-params.js' });
+// Mismos scripts y orden que js/main.js (con los .glsl), hasta el generador, más live-params
+const ctx = require('./editor-scripts').createEditorContext({ until: 'js/shader-generator.js', extra: ['js/live-params.js'] });
 
 const { generateMasterShader, getPresets } = ctx.window.ShaderGenerator;
 const { PRIMITIVES, createNode } = ctx.window.SDFLibrary;

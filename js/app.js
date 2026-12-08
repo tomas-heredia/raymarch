@@ -200,7 +200,9 @@ window.SDFApp = (function () {
   // Lo que usan los app-*.js
   App.register({ recompileSceneShader, showToast, selectNode, selectMesh, getSelectedNode });
 
-  window.addEventListener('DOMContentLoaded', init);
+  // main.js carga los scripts cuando el documento ya puede estar listo
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
+  else init();
 
   return {
     getScene: () => scene,
