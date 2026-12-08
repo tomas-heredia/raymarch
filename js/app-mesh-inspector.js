@@ -5,7 +5,6 @@
 (function () {
   const App = window.SDFAppCore;
   const S = App.state;
-  const { fmt } = window.SDFLibrary;
   const Renderer = window.SDFRenderer;
   const MeshStore = window.SDFMeshStore;
   const FullGLSL = window.SDFFullGLSL;

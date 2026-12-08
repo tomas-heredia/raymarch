@@ -11,7 +11,6 @@
   const Renderer = window.SDFRenderer;
   const Exporter = window.SDFExporter;
   const MeshStore = window.SDFMeshStore;
-  const FullGLSL = window.SDFFullGLSL;
   const { buildSection, buildSliderRow, buildVec3Row, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount } = window.SDFUI;
 
   function setupTopbar() {
