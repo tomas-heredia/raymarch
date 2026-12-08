@@ -276,12 +276,53 @@ import SDFBaker from './sdf-baker.js';
     });
   }
 
+  // --------------------------------------------------------------------------
+  // Quitar y volver a poner mallas. Quitar no borra: la malla pasa a la papelera con todo lo calculado
+  // (grilla, datos exactos, red, textura) y solo se liberan sus texturas de la GPU. Deshacer la vuelve
+  // a poner sin hornear (app-history.js), y el historial borra de verdad las que ya no usa (purgeTrash).
+  // --------------------------------------------------------------------------
+  const trash = new Map(); // id -> { mesh, index } (index: su lugar en la lista al quitarla)
+
   export function removeMesh(meshId) {
     SDFBaker.cancel(meshId);
     SDFBaker.cancelTraining(meshId);
     Renderer.deleteMeshSdf(meshId);
     Renderer.deleteMeshTexture(meshId);
-    MeshStore.remove(meshId); // onChange re-renderiza; los nodos que la usan quedan sin geometría
+    const removed = MeshStore.remove(meshId); // onChange re-renderiza; los nodos que la usan quedan sin geometría
+    if (removed) trash.set(meshId, removed);
+  }
+
+  // Vuelve a poner una malla de la papelera con su mismo id; false si ya no está
+  export function restoreMesh(meshId) {
+    const entry = trash.get(meshId);
+    if (!entry) return false;
+    trash.delete(meshId);
+    const { mesh } = entry;
+    // Lo que estaba a medio hacer se canceló al quitarla: vuelve a empezar (onChange hornea las 'idle')
+    if (mesh.sdf.status === 'baking') mesh.sdf = { status: 'idle', progress: 0 };
+    if (mesh.neural.status === 'training') mesh.neural = { status: 'idle', progress: 0 };
+    // Primero las texturas, después la malla: el shader que se recompila ya las encuentra
+    if (mesh.texture) Renderer.uploadMeshTexture(meshId, mesh.texture);
+    if (mesh.sdf.status === 'ready') {
+      const [nx, ny, nz] = mesh.sdf.dims;
+      mesh.sdf.exactGpu = Renderer.uploadMeshSdf(meshId, mesh.sdf.data, nx, ny, nz, mesh.sdf.exact) !== false;
+    }
+    MeshStore.restore(mesh, entry.index);
+    return true;
+  }
+
+  // Posición que tenía en la lista al quitarla (para restaurar varias en orden), o Infinity
+  export function trashIndex(meshId) {
+    return trash.has(meshId) ? trash.get(meshId).index : Infinity;
+  }
+
+  // Borra de verdad las mallas de la papelera cuyo id no está en keep (las que el historial ya no usa)
+  export function purgeTrash(keep) {
+    for (const id of [...trash.keys()]) if (!keep.has(id)) trash.delete(id);
+  }
+
+  export function trashSize() {
+    return trash.size;
   }
 
   // Info de cada malla para el generador (espacio local = centrado en el centro del bbox).

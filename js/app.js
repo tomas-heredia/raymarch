@@ -70,6 +70,7 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
     setupMeshImport();
 
     MeshStore.onChange(() => {
+      noteSceneChanged(); // importar o quitar una malla es un paso de deshacer (app-history.js)
       if (selectedMeshId && !MeshStore.get(selectedMeshId)) selectedMeshId = null;
       // Malla recién importada, o con eje/resolución cambiados: (re)generar su SDF.
       MeshStore.list()
