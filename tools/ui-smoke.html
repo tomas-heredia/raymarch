@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Prueba de la interfaz del editor</title>
+<style>
+  body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: #111; color: #ddd; display: flex; height: 100vh; }
+  #side { width: 440px; overflow: auto; padding: 12px 14px; box-sizing: border-box; border-right: 1px solid #333; }
+  #frame { flex: 1; border: 0; background: #000; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  .row { display: flex; gap: 8px; padding: 2px 0; border-bottom: 1px solid #222; }
+  .ok { color: #6c6; } .fail { color: #f66; } .muted { color: #888; }
+  .name { flex: 1; } .fp { font-family: monospace; color: #8ab; }
+  #summary { font-weight: 600; margin: 10px 0; }
+  pre { white-space: pre-wrap; color: #f99; margin: 2px 0 6px 16px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>Prueba de la interfaz (ui-smoke)</h1>
+  <div class="muted">Abre el editor en el iframe y lo recorre: presets, catálogo, inspector, jerarquía,
+  deshacer/rehacer, mallas (chef_hat.obj y textura.glb), inspector de malla, globales, "GLSL completo"
+  (WebGL1 y Shadertoy), OUTPUT, guardar/abrir proyecto y edición manual. Cada paso deja la huella del
+  shader generado (ids de malla normalizados) para comparar antes y después de un refactor.
+  Servir por HTTP: <code>php -S 127.0.0.1:8765</code> → <code>/tools/ui-smoke.html</code>.
+  Resultado también en <code>window.smokeResult</code>. Las huellas se comparan con
+  <code>tools/ui-smoke-baseline.json</code>: después de un cambio buscado en el shader generado,
+  copiar el JSON del final de esta página a ese archivo.</div>
+  <div id="summary">Corriendo…</div>
+  <div id="log"></div>
+</div>
+<iframe id="frame" src="../index.html"></iframe>
+<script>
+(async function () {
+  const frame = document.getElementById('frame');
+  const logEl = document.getElementById('log');
+  const results = [];
+  const errors = [];
+  let W, D;
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(cond, ms = 20000, what = 'condición') {
+    const t0 = performance.now();
+    while (performance.now() - t0 < ms) {
+      try { if (cond()) return; } catch (e) { /* todavía no */ }
+      await sleep(100);
+    }
+    throw new Error(`tiempo agotado esperando ${what}`);
+  }
+  function assert(ok, msg) { if (!ok) throw new Error(msg); }
+
+  // Huella del texto con los ids de malla normalizados (son aleatorios en cada corrida)
+  function normalize(code) {
+    const map = new Map();
+    return code.replace(/mesh_[a-z0-9]+/g, id => {
+      if (!map.has(id)) map.set(id, `mesh_${map.size}`);
+      return map.get(id);
+    });
+  }
+  function fingerprint(text) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return `${h.toString(16).padStart(8, '0')}:${text.length}`;
+  }
+  const shaderFp = () => fingerprint(normalize(W.SDFApp.getShaderCode()));
+
+  function show(r) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const fpClass = r.baseline === undefined ? 'fp' : r.baseline === r.fp ? 'fp ok' : 'fp fail';
+    row.innerHTML = `<span class="${r.ok ? 'ok' : 'fail'}">${r.ok ? 'OK' : 'FALLA'}</span><span class="name"></span><span class="${fpClass}">${r.fp || ''}</span>`;
+    row.querySelector('.name').textContent = r.name;
+    logEl.appendChild(row);
+    if (!r.ok || (r.baseline !== undefined && r.baseline !== r.fp)) {
+      const pre = document.createElement('pre');
+      pre.textContent = !r.ok ? r.error : `huella distinta de la referencia (${r.baseline})`;
+      logEl.appendChild(pre);
+    }
+  }
+
+  async function step(name, fn) {
+    const before = errors.length;
+    const r = { name };
+    try {
+      const out = await fn();
+      r.fp = out === undefined ? shaderFp() : out;
+      r.ok = errors.length === before;
+      if (!r.ok) r.error = 'errores en la consola: ' + errors.slice(before).join(' | ');
+    } catch (e) {
+      r.ok = false;
+      r.error = (e && e.stack) || String(e);
+    }
+    if (baseline && r.name in baseline) r.baseline = baseline[r.name];
+    results.push(r);
+    show(r);
+  }
+
+  // ---------- helpers sobre el editor ----------
+  const $ = sel => D.querySelector(sel);
+  const $$ = sel => [...D.querySelectorAll(sel)];
+  const fire = (el, type) => el.dispatchEvent(new W.Event(type, { bubbles: true }));
+  function row(label) {
+    const r = $$('.control-row').find(x => x.querySelector('.control-label')?.textContent === label);
+    assert(r, `no está la fila "${label}"`);
+    return r;
+  }
+  function setRange(label, value) {
+    const inp = row(label).querySelector('input[type=range]');
+    assert(inp, `"${label}" no tiene slider`);
+    inp.value = value; fire(inp, 'input');
+  }
+  function setSelect(label, value) {
+    const sel = row(label).querySelector('select');
+    assert(sel, `"${label}" no tiene select`);
+    sel.value = value; fire(sel, 'change');
+  }
+  function tab(name) {
+    const t = $$('.panel-tab').find(x => x.dataset.tab === name);
+    assert(t, `no está la pestaña ${name}`);
+    t.click();
+  }
+  async function settle() { await sleep(150); }
+
+  // Descargas: se capturan en vez de bajarse (OUTPUT, GLSL completo, proyecto)
+  const downloads = [];
+  async function lastDownload(prevCount) {
+    await waitFor(() => downloads.length > prevCount, 15000, 'la descarga');
+    const d = downloads[downloads.length - 1];
+    return { name: d.name, text: await d.text };
+  }
+
+  async function importSample(file) {
+    const blob = await (await fetch('../samples/' + file)).blob();
+    const dt = new W.DataTransfer(); dt.items.add(new W.File([blob], file));
+    const before = W.SDFMeshStore.list().length;
+    $('.viewport-container').dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await waitFor(() => W.SDFMeshStore.list().length > before, 20000, `importar ${file}`);
+    await waitFor(() => W.SDFMeshStore.list().every(m => m.sdf.status === 'ready'), 30000, `hornear ${file}`);
+    return W.SDFMeshStore.list()[W.SDFMeshStore.list().length - 1];
+  }
+
+  // Huellas de referencia (si no está el archivo, solo se muestran)
+  let baseline = null;
+  try { const res = await fetch('ui-smoke-baseline.json', { cache: 'no-store' }); if (res.ok) baseline = await res.json(); } catch (e) { /* sin referencia */ }
+
+  // ---------- arranque ----------
+  await new Promise(r => frame.addEventListener('load', r, { once: true }));
+  W = frame.contentWindow; D = W.document;
+  W.addEventListener('error', e => errors.push(String(e.message)));
+  W.addEventListener('unhandledrejection', e => errors.push('promesa: ' + String(e.reason && e.reason.message || e.reason)));
+  const origError = W.console.error;
+  W.console.error = (...a) => { errors.push(a.map(String).join(' ')); origError.apply(W.console, a); };
+  const origClick = W.HTMLAnchorElement.prototype.click;
+  W.HTMLAnchorElement.prototype.click = function () {
+    if (this.download) { downloads.push({ name: this.download, text: fetch(this.href).then(r => r.text()) }); return; }
+    return origClick.call(this);
+  };
+  await waitFor(() => W.SDFApp && W.SDFApp.getShaderCode().length > 0, 10000, 'el editor');
+  await settle();
+
+  await step('Arranque: shader compilado', () => {
+    assert(/OK/.test($('#shaderStatusText').textContent), 'estado: ' + $('#shaderStatusText').textContent);
+  });
+
+  // ---------- presets ----------
+  const presetSel = $('#presetSelect');
+  for (const opt of [...presetSel.options]) {
+    await step(`Preset ${opt.value}`, async () => {
+      presetSel.value = opt.value; fire(presetSel, 'change'); await settle();
+      assert(/OK/.test($('#shaderStatusText').textContent), 'no compila');
+    });
+  }
+  presetSel.value = 'base_user'; fire(presetSel, 'change'); await settle();
+
+  // ---------- catálogo ----------
+  await step('Catálogo: agregar Torus', async () => {
+    tab('catalog'); await settle();
+    const btn = $$('.prim-btn').find(b => /^Torus\b/.test(b.textContent.trim()));
+    assert(btn, 'no está el botón Torus');
+    btn.click(); await settle();
+    tab('hierarchy'); await settle();
+    assert(W.SDFApp.getScene().nodes.some(n => n.type === 'torus'), 'no se agregó el torus');
+  });
+
+  // ---------- inspector de nodo ----------
+  await step('Inspector: slider de parámetro', async () => {
+    const r = $$('.control-row').find(x => x.querySelector('input[type=range]'));
+    assert(r, 'sin sliders');
+    const inp = r.querySelector('input[type=range]');
+    inp.value = String(Number(inp.min) + (Number(inp.max) - Number(inp.min)) * 0.37); fire(inp, 'input'); await settle();
+  });
+  await step('Inspector: posición XYZ', async () => {
+    const inp = row('Posición (XYZ)').querySelectorAll('input')[1];
+    inp.value = '1.25'; fire(inp, 'input'); await settle();
+  });
+  await step('Inspector: operación CSG', async () => {
+    const sel = row('Operación CSG').querySelector('select');
+    sel.value = [...sel.options].map(o => o.value).find(v => v !== sel.value); fire(sel, 'change'); await settle();
+  });
+  await step('Inspector: modificadores y dominio (checkboxes)', async () => {
+    const boxes = $$('#inspectorBody input[type=checkbox]');
+    assert(boxes.length >= 3, `pocos checkboxes (${boxes.length})`);
+    for (const cb of boxes.slice(0, 6)) { cb.checked = !cb.checked; fire(cb, 'change'); await sleep(60); }
+    await settle();
+  });
+
+  // ---------- jerarquía ----------
+  await step('Jerarquía: duplicar, subir, bajar, ocultar', async () => {
+    const n0 = W.SDFApp.getScene().nodes.length;
+    const item = () => $$('.node-item.selected')[0];
+    item().querySelector('[data-act="dup"]').click(); await settle();
+    assert(W.SDFApp.getScene().nodes.length === n0 + 1, 'no se duplicó');
+    item().querySelector('[data-act="up"]').click(); await settle();
+    item().querySelector('[data-act="down"]').click(); await settle();
+    item().querySelector('[data-act="toggle"]').click(); await settle();
+  });
+
+  // ---------- deshacer / rehacer ----------
+  await step('Deshacer ×3', async () => {
+    await sleep(500); // que entre la última foto
+    for (let i = 0; i < 3; i++) { $('#btnUndo').click(); await settle(); }
+  });
+  await step('Rehacer ×1', async () => { $('#btnRedo').click(); await settle(); });
+
+  // ---------- mallas ----------
+  await step('Importar chef_hat.obj y agregarlo', async () => {
+    const m = await importSample('chef_hat.obj');
+    $$('.mesh-section [data-act="add"]').pop().click(); await settle();
+    assert(W.SDFApp.getScene().nodes.some(n => n.type === 'mesh' && n.meshId === m.id), 'no se agregó el nodo malla');
+  });
+  await step('Importar textura.glb y agregarlo', async () => {
+    const m = await importSample('textura.glb');
+    $$('.mesh-section [data-act="add"]').pop().click(); await settle();
+    assert(/sampler2DArray uMeshTex_/.test(W.SDFApp.getShaderCode()), 'el shader no usa la textura');
+    assert(W.SDFApp.getScene().nodes.some(n => n.meshId === m.id), 'no se agregó el nodo malla');
+  });
+  await step('Inspector de malla: abrir y cambiar opciones', async () => {
+    tab('hierarchy'); await settle();
+    const items = $$('.mesh-section .node-item');
+    assert(items.length === 2, `se esperaban 2 mallas en la lista, hay ${items.length}`);
+    items[0].click(); await settle();
+    assert(/Red neuronal/.test(D.body.textContent), 'no se ve el inspector de malla');
+    setSelect('Sombreado', 'flat'); await settle();
+    setSelect('Ver en el editor', 'grid'); await settle();
+    setSelect('Ver en el editor', 'exact'); await settle();
+  });
+  await step('Nodo malla: tamaño y escala', async () => {
+    const meshNode = $$('.node-item').find(x => /chef_hat/.test(x.textContent) && !x.closest('.mesh-section'));
+    assert(meshNode, 'no está el nodo chef_hat');
+    meshNode.click(); await settle();
+    setRange('Escala X', 1.3); await settle();
+  });
+
+  // ---------- globales ----------
+  await step('Globales: ambiente y sRGB', async () => {
+    tab('globals'); await settle();
+    setRange('Ambiente (amb)', 0.3); await settle();
+    tab('hierarchy'); await settle();
+  });
+
+  // ---------- exportaciones ----------
+  for (const target of ['webgl1', 'shadertoy']) {
+    await step(`GLSL completo (${target})`, async () => {
+      const sel = $('#selFullGLSLTarget');
+      sel.value = target; fire(sel, 'change');
+      const n = downloads.length;
+      $('#btnExportFullGLSL').click();
+      const d = await lastDownload(n);
+      assert(d.text.length > 1000, 'export vacío');
+      return fingerprint(normalize(d.text));
+    });
+  }
+  await step('OUTPUT (.html)', async () => {
+    const n = downloads.length;
+    $('#btnExportOutput').click();
+    const d = await lastDownload(n);
+    assert(/function createSDFRuntime/.test(d.text), 'sin runtime');
+    assert(/"colors":\{"width"/.test(d.text), 'sin la textura de color');
+    // la huella solo del shader embebido (los datos de mallas pesan y no cambian con la UI)
+    const frag = /<script id="fragShader" type="x-shader\/x-fragment">\n([\s\S]*?)\n  <\/script>/.exec(d.text);
+    assert(frag, 'sin shader');
+    return fingerprint(normalize(frag[1]));
+  });
+
+  // ---------- proyecto ----------
+  let savedScene = null, savedShader = null;
+  await step('Guardar proyecto', async () => {
+    await sleep(500);
+    savedScene = JSON.stringify(W.SDFApp.getScene());
+    savedShader = normalize(W.SDFApp.getShaderCode());
+    const n = downloads.length;
+    $('#btnSaveProject').click();
+    const d = await lastDownload(n);
+    assert(d.name.endsWith('.sdfproj'), 'nombre ' + d.name);
+    W.__smokeProject = d.text;
+    assert(JSON.stringify(JSON.parse(d.text).scene) === savedScene, 'el archivo no tiene la escena actual');
+  });
+  await step('Abrir proyecto: misma escena y mismo shader', async () => {
+    presetSel.value = 'fractal_temple'; fire(presetSel, 'change'); await settle();
+    const input = $('#projectFileInput');
+    const dt = new W.DataTransfer(); dt.items.add(new W.File([W.__smokeProject], 'escena.sdfproj'));
+    input.files = dt.files; fire(input, 'change');
+    // Abrir es asíncrono y las mallas del proyecto tienen los mismos ids que las que ya estaban (que
+    // siguen "listas" hasta que se reemplazan): primero esperar la escena del proyecto, después el horneado.
+    await waitFor(() => JSON.stringify(W.SDFApp.getScene()) === savedScene, 15000, 'la escena del proyecto');
+    await waitFor(() => W.SDFMeshStore.list().length === 2 && W.SDFMeshStore.list().every(m => m.sdf.status === 'ready'), 30000, 'hornear el proyecto');
+    await settle();
+    assert(JSON.stringify(W.SDFApp.getScene()) === savedScene, 'la escena no vuelve igual');
+    assert(normalize(W.SDFApp.getShaderCode()) === savedShader, 'el shader no vuelve igual');
+  });
+
+  // ---------- edición manual ----------
+  await step('Edición manual: activar y desactivar', async () => {
+    const chk = $('#manualShaderToggle');
+    chk.checked = true; fire(chk, 'change'); await settle();
+    const area = $('#shaderCodeArea');
+    area.value = area.value + '\n// edición manual'; fire(area, 'input'); await settle();
+    assert(/OK/.test($('#shaderStatusText').textContent), 'no compila en manual');
+    chk.checked = false; fire(chk, 'change'); await settle();
+    assert(!/edición manual/.test(W.SDFApp.getShaderCode()), 'no volvió al generador');
+  });
+
+  // ---------- resumen ----------
+  const failed = results.filter(r => !r.ok).length;
+  const changed = results.filter(r => r.baseline !== undefined && r.baseline !== r.fp).length;
+  const summary = document.getElementById('summary');
+  summary.textContent = (failed ? `${failed} de ${results.length} pasos fallaron` : `OK: ${results.length} pasos`) +
+    (baseline ? (changed ? `; ${changed} huellas distintas de la referencia` : '; huellas iguales a la referencia') : '; sin referencia');
+  summary.className = failed || changed ? 'fail' : 'ok';
+  const fps = Object.fromEntries(results.map(r => [r.name, r.fp]));
+  const pre = document.createElement('pre');
+  pre.style.color = '#8ab';
+  pre.textContent = JSON.stringify(fps, null, 2);
+  logEl.appendChild(pre);
+  window.smokeResult = { ok: !failed && !changed, failed, changed, fingerprints: fps, steps: results.map(r => ({ name: r.name, ok: r.ok, fp: r.fp, baseline: r.baseline, error: r.error })) };
+})();
+</script>
+</body>
+</html>
