@@ -1,8 +1,9 @@
 // ============================================================================
 // IQ-SDF SUPREME ENGINE — Standalone HTML Exporter ("OUTPUT" Button)
 // Exports a single self-contained HTML file with ONLY the final SDF render.
-// WebGL2. The data of each imported mesh used by the shader is embedded as float32
-// in base64: SDF grid (3D R32F, uMeshSdf_<id>) + exact BVH data (2D RGBA32F, uMeshData_<id>).
+// WebGL2. The data of each imported mesh used by the shader is embedded in base64: SDF grid
+// (3D R32F, uMeshSdf_<id>), exact BVH data (2D RGBA32F, uMeshData_<id>) and color texture
+// (2D array RGBA8, uMeshTex_<id>). It draws with the editor's own runtime (sdf-runtime.js).
 // ============================================================================
 
 window.SDFExporter = (function () {
@@ -43,7 +44,10 @@ window.SDFExporter = (function () {
   }
 
   function float32ToBase64(data) {
-    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    return bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  }
+
+  function bytesToBase64(bytes) {
     let bin = '';
     const CHUNK = 0x8000;
     for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -53,17 +57,25 @@ window.SDFExporter = (function () {
   }
 
   /**
-   * textures: [{ id, dims: [nx, ny, nz], data: Float32Array,
-   *              exact?: { data: Float32Array, width, height } }] — datos de las mallas que usa el shader.
-   * Todo va en float32 (R32F / RGBA32F, leído con texelFetch): sin pérdida respecto del editor.
+   * textures: [{ id, dims?: [nx, ny, nz], data?: Float32Array,
+   *              exact?: { data: Float32Array, width, height },
+   *              colors?: { width, height, layers, pixels: Uint8Array RGBA } }]
+   * — los datos de las mallas que usa el shader. La grilla y los datos exactos van en float32
+   * (R32F / RGBA32F, leídos con texelFetch): sin pérdida respecto del editor. La textura de color
+   * (uMeshTex_<id>) va en RGBA8, igual que en el editor.
+   *
+   * El HTML dibuja con el mismo código que el editor: createSDFRuntime (sdf-runtime.js) va copiado
+   * dentro del archivo.
    */
   function generateStandaloneHTML(shaderCode, title = 'SDF Render Output', textures = []) {
     const meshJson = JSON.stringify(textures.map(t => ({
       id: t.id,
-      dims: t.dims,
-      b64: float32ToBase64(t.data),
-      exact: t.exact ? { width: t.exact.width, height: t.exact.height, b64: float32ToBase64(t.exact.data) } : null
+      dims: t.dims || null,
+      b64: t.data ? float32ToBase64(t.data) : null,
+      exact: t.exact ? { width: t.exact.width, height: t.exact.height, b64: float32ToBase64(t.exact.data) } : null,
+      colors: t.colors ? { width: t.colors.width, height: t.colors.height, layers: t.colors.layers, b64: bytesToBase64(t.colors.pixels) } : null
     })));
+    const runtimeSource = window.SDFRuntime.createSDFRuntime.toString();
 
     return `<!DOCTYPE html>
 <html lang="es">
@@ -84,6 +96,10 @@ ${shaderCode}
   </script>
   <script id="meshSdf" type="application/json">${meshJson}</script>
   <script>
+    // Runtime del editor (sdf-runtime.js): el mismo código que dibuja en el editor
+    ${runtimeSource}
+  </script>
+  <script>
     (function() {
       const canvas = document.getElementById('glcanvas');
       const gl = canvas.getContext('webgl2');
@@ -91,138 +107,43 @@ ${shaderCode}
         document.body.innerHTML = '<p style="color:#fff;padding:20px;">WebGL2 no soportado</p>';
         return;
       }
-
-      // #version debe ser lo primero del código
-      const fsSource = document.getElementById('fragShader').textContent.replace(/^\\s+/, '');
-      const is300 = /^#version\\s+300\\s+es\\b/.test(fsSource);
-      const vsSource = is300
-        ? '#version 300 es\\nin vec2 position; void main() { gl_Position = vec4(position, 0.0, 1.0); }'
-        : 'attribute vec2 position; void main() { gl_Position = vec4(position, 0.0, 1.0); }';
-
-      function compile(src, type) {
-        const s = gl.createShader(type);
-        gl.shaderSource(s, src);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-          console.error(gl.getShaderInfoLog(s));
-        }
-        return s;
+      const rt = createSDFRuntime(gl);
+      const compiled = rt.compileProgram(document.getElementById('fragShader').textContent);
+      if (compiled.error) {
+        console.error(compiled.error);
+        return;
       }
+      const prog = compiled.program;
 
-      const prog = gl.createProgram();
-      gl.attachShader(prog, compile(vsSource, gl.VERTEX_SHADER));
-      gl.attachShader(prog, compile(fsSource, gl.FRAGMENT_SHADER));
-      gl.linkProgram(prog);
-      gl.useProgram(prog);
-
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
-
-      const posLoc = gl.getAttribLocation(prog, 'position');
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
-
-      const timeLoc = gl.getUniformLocation(prog, 'time');
-      const resLoc = gl.getUniformLocation(prog, 'resolution');
-      const bbLoc = gl.getUniformLocation(prog, 'backbuffer');
-
-      // Mallas: float32 en base64 -> grilla 3D R32F (uMeshSdf_<id>) y datos exactos 2D RGBA32F
-      // (uMeshData_<id>, BVH + triángulos), en las unidades 1..N. Se leen con texelFetch.
-      const meshes = JSON.parse(document.getElementById('meshSdf').textContent);
-      function decodeFloats(b64) {
+      // Mallas en base64: grilla 3D R32F (uMeshSdf_<id>), datos exactos 2D RGBA32F (uMeshData_<id>)
+      // y textura de color RGBA8 (uMeshTex_<id>). El runtime las vincula a sus samplers al dibujar.
+      function decodeBytes(b64) {
         const bin = atob(b64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return new Float32Array(bytes.buffer);
+        return bytes;
       }
-      function nearest(target) {
-        gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      }
-      let unit = 1;
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      meshes.forEach(m => {
-        const loc = gl.getUniformLocation(prog, 'uMeshSdf_' + m.id);
-        if (loc) {
-          const tex = gl.createTexture();
-          gl.activeTexture(gl.TEXTURE0 + unit);
-          gl.bindTexture(gl.TEXTURE_3D, tex);
-          gl.texImage3D(gl.TEXTURE_3D, 0, gl.R32F, m.dims[0], m.dims[1], m.dims[2], 0, gl.RED, gl.FLOAT, decodeFloats(m.b64));
-          nearest(gl.TEXTURE_3D);
-          gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
-          gl.uniform1i(loc, unit);
-          unit++;
+      const decodeFloats = b64 => new Float32Array(decodeBytes(b64).buffer);
+      JSON.parse(document.getElementById('meshSdf').textContent).forEach(m => {
+        if (m.b64) {
+          const exact = m.exact ? { width: m.exact.width, height: m.exact.height, data: decodeFloats(m.exact.b64) } : null;
+          rt.uploadMeshSdf(m.id, decodeFloats(m.b64), m.dims[0], m.dims[1], m.dims[2], exact);
         }
-        const dloc = m.exact && gl.getUniformLocation(prog, 'uMeshData_' + m.id);
-        if (dloc) {
-          const tex = gl.createTexture();
-          gl.activeTexture(gl.TEXTURE0 + unit);
-          gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, m.exact.width, m.exact.height, 0, gl.RGBA, gl.FLOAT, decodeFloats(m.exact.b64));
-          nearest(gl.TEXTURE_2D);
-          gl.uniform1i(dloc, unit);
-          unit++;
+        if (m.colors) {
+          rt.uploadMeshTexture(m.id, { width: m.colors.width, height: m.colors.height, layers: m.colors.layers, pixels: decodeBytes(m.colors.b64) });
         }
       });
-      gl.activeTexture(gl.TEXTURE0);
-
-      // Backbuffer ping-pong textures
-      let fbos = [null, null], texs = [null, null], idx = 0;
-      function initFBOs(w, h) {
-        for (let i = 0; i < 2; i++) {
-          if (fbos[i]) gl.deleteFramebuffer(fbos[i]);
-          if (texs[i]) gl.deleteTexture(texs[i]);
-          const t = gl.createTexture();
-          gl.bindTexture(gl.TEXTURE_2D, t);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          const f = gl.createFramebuffer();
-          gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-          fbos[i] = f; texs[i] = t;
-        }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      }
 
       function resize() {
         canvas.width = window.innerWidth;
         canvas.height = window.innerHeight;
-        initFBOs(canvas.width, canvas.height);
       }
       window.addEventListener('resize', resize);
       resize();
 
       const start = performance.now();
       function loop(now) {
-        const t = (now - start) * 0.001;
-        const w = canvas.width, h = canvas.height;
-        const prev = 1 - idx;
-
-        if (timeLoc) gl.uniform1f(timeLoc, t);
-        if (resLoc) gl.uniform2f(resLoc, w, h);
-        if (bbLoc && texs[prev]) {
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, texs[prev]);
-          gl.uniform1i(bbLoc, 0);
-        }
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, w, h);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-        if (fbos[idx]) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, fbos[idx]);
-          gl.viewport(0, 0, w, h);
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          idx = prev;
-        }
+        rt.drawFrame(prog, (now - start) * 0.001, canvas.width, canvas.height);
         requestAnimationFrame(loop);
       }
       requestAnimationFrame(loop);

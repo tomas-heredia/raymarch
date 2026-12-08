@@ -462,10 +462,16 @@ window.SDFApp = (function () {
       const missing = [];
       // Los datos exactos (uMeshData_<id>) solo si el shader los declara (vista exacta)
       const usesData = new Set([...currentShaderCode.matchAll(/uniform\s+(?:highp\s+)?sampler2D\s+uMeshData_(\w+)/g)].map(m => m[1]));
+      // La textura de color (uMeshTex_<id>) solo si el shader la declara (malla con textura, vista exacta)
+      const usesColors = new Set([...currentShaderCode.matchAll(/uniform\s+(?:highp\s+)?sampler2DArray\s+uMeshTex_(\w+)/g)].map(m => m[1]));
       ids.forEach(id => {
         const mesh = MeshStore.get(id);
         if (mesh && mesh.sdf.status === 'ready') {
-          textures.push({ id, dims: mesh.sdf.dims, data: mesh.sdf.data, exact: usesData.has(id) ? mesh.sdf.exact : null });
+          textures.push({
+            id, dims: mesh.sdf.dims, data: mesh.sdf.data,
+            exact: usesData.has(id) ? mesh.sdf.exact : null,
+            colors: usesColors.has(id) && mesh.texture ? mesh.texture : null
+          });
         } else missing.push(mesh ? mesh.name : id);
       });
       Exporter.downloadStandaloneHTML(currentShaderCode, 'sdf-render-output.html', textures);
