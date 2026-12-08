@@ -63,48 +63,20 @@ window.SDFLibrary = (function () {
     return result;
   }
 
-  registerHelper('dot2_vec2', `float dot2(vec2 v) { return dot(v, v); }`);
-  registerHelper('dot2_vec3', `float dot2(vec3 v) { return dot(v, v); }`);
-  registerHelper('ndot', `float ndot(vec2 a, vec2 b) { return a.x*b.x - a.y*b.y; }`);
-  registerHelper('sdRound3', `vec3 round3(vec3 v) { return floor(v + 0.5); }`);
-  registerHelper('opRepPolar', `vec2 opRepPolar(vec2 p, float repetitions)
-{
-  float angle = 6.28318530718 / repetitions;
-  float a = atan(p.y, p.x) + angle * 0.5;
-  float r = length(p);
-  a = mod(a, angle) - angle * 0.5;
-  return vec2(cos(a), sin(a)) * r;
-}`);
-  registerHelper('opXor', `float opXor(float a, float b)
-{
-  return max(min(a, b), -max(a, b));
-}`);
-  registerHelper('opSmoothUnion', `float opSmoothUnion( float a, float b, float k )
-{
-  k *= 4.0;
-  float h = max(k-abs(a-b),0.0);
-  return min(a, b) - h*h*0.25/k;
-}`);
-  registerHelper('opSmoothSubtraction', `float opSmoothSubtraction( float a, float b, float k )
-{
-  return -opSmoothUnion(a,-b,k);
-
-  // k *= 4.0;
-  // float h = max(k-abs(-a-b),0.0);
-  // return max(-a, b) + h*h*0.25/k;
-}`, ['opSmoothUnion']);
-  registerHelper('opSmoothIntersection', `float opSmoothIntersection( float a, float b, float k )
-{
-  return -opSmoothUnion(-a,-b,k);
-
-  // k *= 4.0;
-  // float h = max(k-abs(a-b),0.0);
-  // return max(a, b) + h*h*0.25/k;
-}`, ['opSmoothUnion']);
-  registerHelper('rotate2d', `mat2 rotate2d(float _angle){
-    return mat2(cos(_angle),-sin(_angle),
-                sin(_angle),cos(_angle));
-}`);
+  // El GLSL de cada helper está en glsl/helpers.glsl (bloque "// @nombre"); acá van el nombre
+  // y sus dependencias, en orden de registro (el orden de salida en el shader).
+  [
+    ['dot2_vec2'],
+    ['dot2_vec3'],
+    ['ndot'],
+    ['sdRound3'],
+    ['opRepPolar'],
+    ['opXor'],
+    ['opSmoothUnion'],
+    ['opSmoothSubtraction', ['opSmoothUnion']],
+    ['opSmoothIntersection', ['opSmoothUnion']],
+    ['rotate2d'],
+  ].forEach(([name, deps]) => registerHelper(name, window.SDFGLSL.get(name), deps));
 
   // --------------------------------------------------------------------------
   // Declaración de parámetros y argumentos de primitivas
