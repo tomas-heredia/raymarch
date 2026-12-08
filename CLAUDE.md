@@ -32,7 +32,7 @@ The code today does **not** match the target stack yet. Keep the gap in mind, an
 | Hoy | Objetivo |
 |---|---|
 | Scripts IIFE con globals `window.*`, orden de `<script>` importa. Excepciones: `js/mesh-import.js` (ES module, import map, three.js 0.187.0 local en `js/vendor/three`), `js/mesh-exact-data.js` (ES module sin dependencias), `js/sdf-bake-worker.js` y `js/neural-sdf-worker.js` (module workers, solo importan `mesh-exact-data.js`) | Todo en ES modules + import map (three.js) |
-| GLSL embebido en strings JS (`js/primitives/*.js`, helpers en `sdf-library.js`, plantilla en `shader-generator.js`) | Archivos `.glsl` separados |
+| **Done (2026-12-08):** the fixed GLSL is in `glsl/` (primitives, helpers, fixed mesh helpers). What stays in JS strings is GLSL built from data (scene literals, mesh tables, networks, the `main`/`march`/`shade` template with its options) and the runtime's vertex shaders (the OUTPUT HTML copies `createSDFRuntime` as text, so it must stay self-contained) | Archivos `.glsl` separados |
 
 Already done: WebGL2 + GLSL ES 3.00, mesh → SDF grid → `sampler3D` → `sdMesh`, and export to pure GLSL (triangles, or a neural SDF).
 
@@ -292,9 +292,18 @@ Scene values (params, transforms, lights) are written into the GLSL as **literal
 
 **Camera (2026-12-02):** the editor compiles a second version, `generateMasterShader(…, { cameraUniforms: true })` (`renderCode` in `app.js`), with `uniform vec3 uCamPos`, `uniform vec2 uCamRot` (yaw, pitch) and `uniform float uCamFov`, set by `renderFrame` every frame. Orbit, pan and wheel call `cameraMoved()`, which does not recompile. After 250 ms without movement it calls `recompileSceneShader()`, which refreshes the panel's code (`currentShaderCode`, camera as literals, the version that is shown, copied and exported, unchanged byte for byte) and hits the renderer's cache (`updateFragmentShader` skips identical source). Before, every mouse event recompiled: ~700 ms each with Skeleton_Hand. While moving, `Renderer.setInteractive` draws at 0.5× (FPS < 45) or 0.35× (FPS < 20), decided when the move starts, and restores the resolution afterwards. In "Editar Manual" the camera does not move the view (it is written in the user's code).
 
+### GLSL files (2026-12-08)
+
+`glsl/` holds the GLSL that does not depend on data:
+- `glsl/primitives/<categoría>.glsl`: one block per primitive, named by its `key`.
+- `glsl/helpers.glsl`: the `registerHelper` helpers (`dot2`, `ndot`, `opSmooth*`, `rotate2d`…). Their names and dependencies stay in `sdf-library.js`, in registration order.
+- `glsl/mesh-helpers.glsl`: `MESH_TRI_HELPER`, `NORMAL_LOOP`, `NORMAL_LOOP_SMOOTH`, `MESH_SMOOTH_HELPER`, `MESH_EXACT_HELPER` (`shader-mesh.js` reads them with `SDFGLSL.get`; the comments explaining them stay in the JS).
+
+**Format:** a block starts with a line `// @nombre` and runs to the next marker; text before the first marker is the file's comment; trailing blank lines are dropped; CRLF is normalized. Block names are global (a duplicate throws). **Each block reaches the shader byte for byte:** do not reformat, and keep trailing spaces (`sphere` has one). A new file goes in `SDFGLSL.FILES` (`js/glsl-sources.js`). The goldens check all of it.
+
 ### Primitives
 
-Primitives are declared with `registerPrimitive()` in `js/primitives/<categoría>.js` (one file per entry in `CATEGORIES`). `sdf-library.js` holds only the registry, the helpers and `createNode`. **Adding a primitive = adding one declaration to its category file.** The catalog, the "Geometría IQ" select, the sliders and the generator pick it up automatically.
+Primitives are declared with `registerPrimitive()` in `js/primitives/<categoría>.js` (one file per entry in `CATEGORIES`), and their GLSL is the `// @key` block of `glsl/primitives/<categoría>.glsl`. `sdf-library.js` holds only the registry, the helper list and `createNode`. **Adding a primitive = one declaration in its category `.js` plus its function in the category `.glsl`** (or a `glsl` field in the declaration, which wins). The catalog, the "Geometría IQ" select, the sliders and the generator pick it up automatically.
 
 ```js
 registerPrimitive({
@@ -302,12 +311,12 @@ registerPrimitive({
   deps: [],                                   // optional: GLSL helpers used by glsl (e.g. 'dot2_vec3', 'ndot')
   params: [P('bx', 'Ancho X (b.x)', 0.85, 0.05, 10, 0.05), /* by, bz */ P('r', 'Bisel (r)', 0.2, 0, 3, 0.02)],
   args: [Arg.vec3('b'), 'r'],                 // GLSL arguments after p, built from params
-  glsl: `float sdRoundBox( vec3 p, vec3 b, float r ) { ... }`
+  // GLSL: block "// @roundBox" in glsl/primitives/basic.glsl → float sdRoundBox( vec3 p, vec3 b, float r ) { ... }
 });
 ```
 
 - `P(id, label, default, min, max, step)` declares a float param, which becomes a slider.
-- The function name is read from the first `float name(` in `glsl`, and the call is generated as `name(pVar, ...args)`.
+- The function name is read from the first `float name(` of its GLSL, and the call is generated as `name(pVar, ...args)`.
 - `args` building blocks:
   - a bare string, or `Arg.float('id')`;
   - `Arg.vec2/vec3('prefix')` → `prefix`+x/y/z, or explicit ids;
@@ -318,10 +327,10 @@ registerPrimitive({
 - `call: (pVar, params, sizeExpr) => string` is an escape hatch that replaces `args`/`post`.
 - An invalid declaration is **not registered**; the reason is logged to the console (`[SDFLibrary] Primitiva '…' no registrada`). The checks catch unknown category, duplicate key, args referencing undeclared params, default out of range, unknown `deps`, etc.
 - Within a category, registration order is the order shown in the catalog.
-- New GLSL helpers: `registerHelper(name, glsl, deps)` in `sdf-library.js`. `resolveHelpers()` emits each helper after its dependencies and before the primitives. The core helpers (`opSmooth*`, `rotate2d`) are always emitted after the primitives, unless a primitive depends on them.
+- New GLSL helpers: add the block to `glsl/helpers.glsl` and `['name', deps]` to the list in `sdf-library.js` (it calls `registerHelper(name, glsl, deps)`). `resolveHelpers()` emits each helper after its dependencies and before the primitives. The core helpers (`opSmooth*`, `rotate2d`) are always emitted after the primitives, unless a primitive depends on them.
 - Every number emitted into GLSL goes through `fmt()`, so it always has a decimal point.
 
-To check a refactor of the generator or the registry without a browser: both `sdf-library.js` + `js/primitives/*.js` and `shader-generator.js` are DOM-free. In Node, set `globalThis.window = globalThis`, load the files in `index.html` order with `vm.runInThisContext`, and call `ShaderGenerator.generateMasterShader(...)`. Compare the output before and after the change.
+To check a refactor of the generator or the registry without a browser: both `sdf-library.js` + `js/primitives/*.js` and `shader-generator.js` are DOM-free. In Node, `require('./tools/editor-scripts').createEditorContext()` loads them like the browser (the `.glsl` files first, then the `SCRIPTS` of `js/boot.js` up to `shader-generator.js`); call `ctx.window.ShaderGenerator.generateMasterShader(...)`. Compare the output before and after the change.
 
 A mesh primitive (`sdMesh`) will also need a sampler uniform plus a bounding box, which doesn't fit the current "everything is a literal" model. Design for that explicitly; the `call` escape hatch alone is not enough.
 
