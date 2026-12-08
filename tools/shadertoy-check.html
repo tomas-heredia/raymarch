@@ -24,15 +24,11 @@ Se corta si una compilación pasa de <code>?stop=</code> ms (40000 por defecto).
   <tbody></tbody>
 </table>
 
-<script src="../js/sdf-library.js"></script>
-<script src="../js/primitives/basic.js"></script>
-<script src="../js/primitives/cylinders.js"></script>
-<script src="../js/primitives/torus-spheres.js"></script>
-<script src="../js/primitives/polyhedra.js"></script>
-<script src="../js/shader-mesh.js"></script>
-<script src="../js/shader-generator.js"></script>
+<script src="../js/glsl-sources.js"></script>
 <script type="module">
+import { bootEditor } from '../js/boot.js';
 import { buildClusteredMesh, buildSymmetricClusterMesh, buildInstancedClusterMesh } from '../js/mesh-exact-data.js';
+await bootEditor({ until: 'js/shader-generator.js' }); // lee los .glsl y carga el generador
 const { createNode } = window.SDFLibrary;
 const { generateMasterShader, getPresets } = window.ShaderGenerator;
 const qs = new URLSearchParams(location.search);

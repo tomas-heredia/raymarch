@@ -12,7 +12,12 @@
 
 window.SDFGLSL = (function () {
   // Archivos que lee el arranque, relativos a glsl/
-  const FILES = [];
+  const FILES = [
+    'primitives/basic.glsl',
+    'primitives/cylinders.glsl',
+    'primitives/torus-spheres.glsl',
+    'primitives/polyhedra.glsl',
+  ];
 
   const blocks = new Map();
   let installed = false;
