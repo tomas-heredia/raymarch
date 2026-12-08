@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Del OBJ al GLSL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* VOICE  documento técnico para leer y consultar, cálido porque el protagonista es un pato de goma
+   IDEA   el recorrido del pato por la bañera: cada estación del sistema es una parada del mismo pato
+   PICTURE el pato real (malla de triángulos) girando en el agua, y en cada paso el mismo pato transformado
+   COLOUR agua azul en campos anchos, amarillo pato dominante en las figuras, naranja pico como acento
+   TYPE   Rubik 700 para títulos, Source Sans 3 para texto, JetBrains Mono para código
+   LAYOUT franja de agua arriba con título y pato; abajo secciones de texto + figura, apiladas en el teléfono */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1720);--ink:light-dark(#13212b,#e8eef2);--soft:light-dark(#4d5d68,#a9b7c1);--line:light-dark(#d9e1e6,#24384a);--panel:light-dark(#f3f7f9,#122332);--water:light-dark(#1d6fb5,#0f416c);--water2:light-dark(#2f86cf,#165487);--duck:#ffc61a;--duck2:#f2b200;--beak:#f2651b;--inside:light-dark(#c4560f,#ff9a4a);--outside:light-dark(#1d6fb5,#63b3f0)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Rubik,system-ui,sans-serif;letter-spacing:-.02em;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:700}
+h2{font-size:clamp(26px,3.2vw,36px);font-weight:700;margin-bottom:14px}
+h3{font-size:19px;font-weight:500;margin:22px 0 6px}
+p{margin:0 0 12px}
+a{color:inherit}
+code{font:14px/1.4 "JetBrains Mono",monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{font:13.5px/1.5 "JetBrains Mono",monospace;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;margin:0 0 12px}
+pre code{background:none;padding:0}
+dfn{font-style:normal;font-weight:600;border-bottom:2px solid var(--duck)}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:linear-gradient(180deg,var(--water) 0%,var(--water2) 100%);color:#fff}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(20px,3vw,48px);align-items:center}
+.hero p{font-size:19px;max-width:34em;color:#eaf4fc}
+.hero .lead strong{color:var(--duck)}
+.fig{position:relative;min-height:340px}
+.fig>canvas,.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.heroFig{min-height:420px;cursor:grab;touch-action:none}
+.heroFig:active{cursor:grabbing}
+.hint{font-size:14px;color:#d5e8f7;margin-top:6px}
+.route{display:flex;flex-wrap:wrap;gap:8px 0;margin:22px 0 0;padding:0;list-style:none;align-items:center}
+.route li{display:flex;align-items:center}
+.route a{display:inline-block;padding:7px 12px;border-radius:20px;background:rgba(255,255,255,.14);color:#fff;text-decoration:none;font-weight:600;font-size:15px;white-space:nowrap}
+.route a:hover,.route a:focus-visible{background:var(--duck);color:#13212b;outline:none}
+.route li+li::before{content:"";width:14px;height:2px;background:rgba(255,255,255,.55);margin:0 2px}
+nav.toc{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+nav.toc .scroll{display:flex;gap:4px;padding:8px max(5vw,16px);overflow-x:auto;max-width:1340px;margin:0 auto}
+nav.toc a{flex:none;text-decoration:none;font-size:15px;padding:6px 10px;border-radius:6px;color:var(--soft)}
+nav.toc a:hover,nav.toc a:focus-visible{background:var(--panel);color:var(--ink);outline:none}
+@media(max-width:899px){nav.toc{position:static}}
+section.step{border-bottom:1px solid var(--line)}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3.5vw,52px);align-items:start}
+.txt{max-width:640px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card .fig{min-height:320px;border-radius:6px;overflow:hidden}
+.cap{font-size:15px;color:var(--soft);margin-top:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:10px;margin:14px 0}
+.stat{border-left:3px solid var(--duck);padding:2px 0 2px 10px}
+.stat b{display:block;font:700 24px/1.1 Rubik,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{font-size:14px;color:var(--soft)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:10px;font-size:15px}
+.ctl label{display:flex;align-items:center;gap:8px}
+input[type=range]{accent-color:var(--beak);width:170px;height:28px}
+select,button{font:inherit;font-size:16px;min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:var(--beak)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--beak);outline-offset:2px}
+.note{border-left:3px solid var(--beak);padding:4px 0 4px 12px;margin:14px 0;color:var(--ink)}
+.strip{display:flex;height:34px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin-top:8px}
+.strip div{display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:#13212b;white-space:nowrap;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--soft);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.loop{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0}
+.loop span{font:600 12.5px/1 "JetBrains Mono",monospace;padding:8px 7px;border-radius:5px;white-space:nowrap}
+.loop .h{background:var(--water);color:#fff}
+.loop .s{background:var(--panel);color:var(--soft);text-decoration:line-through;border:1px dashed var(--line)}
+.loop .t{background:var(--duck);color:#13212b}
+.flow{display:grid;gap:8px;margin:12px 0}
+.flow .q{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:stretch}
+.flow .q div{padding:10px 12px;border-radius:8px;font-size:15px;line-height:1.4}
+.flow .ask{background:var(--panel);border:1px solid var(--line)}
+.flow .yes{background:color-mix(in srgb,var(--duck) 32%,var(--bg));border:1px solid var(--duck2)}
+.flow .no{background:color-mix(in srgb,var(--beak) 22%,var(--bg));border:1px solid var(--beak)}
+figure{margin:0}
+svg text{font-family:"Source Sans 3",sans-serif;font-size:14px;fill:currentColor}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:Rubik,sans-serif;font-weight:500;font-size:15px;color:var(--soft)}
+td:first-child{font-weight:600;white-space:nowrap}
+.scroll{overflow-x:auto}
+.copyrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}
+.ok{font-size:14px;color:var(--soft)}
+footer{color:var(--soft);font-size:15px}
+@media(max-width:900px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.heroFig{min-height:320px}}
+@media(max-width:760px){.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){body{font-size:16px}table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:3px 0}.stack td:first-child{white-space:normal}.flow .q{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="wrap">
+    <div>
+      <h1>Del OBJ al GLSL, paso a paso</h1>
+      <p class="lead" style="margin-top:16px">Cómo el editor convierte un archivo de malla en una función de distancia que la placa de video puede dibujar, y cómo termina metida dentro de un shader autocontenido. Seguimos a <strong>un pato de goma</strong> por cada estación.</p>
+      <ol class="route" aria-label="Estaciones del recorrido">
+        <li><a href="#leer">Leer el OBJ</a></li>
+        <li><a href="#ubicar">Ubicarlo</a></li>
+        <li><a href="#soldar">Soldar y orientar</a></li>
+        <li><a href="#signo">Adentro o afuera</a></li>
+        <li><a href="#arbol">Árbol de cajas</a></li>
+        <li><a href="#grilla">Grilla de distancias</a></li>
+        <li><a href="#rayo">Marchar el rayo</a></li>
+        <li><a href="#export">GLSL completo</a></li>
+        <li><a href="#salida">El archivo</a></li>
+      </ol>
+    </div>
+    <figure>
+      <div class="fig heroFig" id="figHero" role="img" aria-label="Pato de goma hecho de triángulos, girando"><canvas></canvas></div>
+      <figcaption class="hint">El pato de este documento: <span id="heroCount"></span> triángulos. Arrastrá para girarlo.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Secciones"><div class="scroll">
+  <a href="#leer">1 · OBJ</a><a href="#ubicar">2 · Ubicar</a><a href="#soldar">3 · Soldar</a><a href="#signo">4 · Signo</a><a href="#arbol">5 · BVH</a><a href="#grilla">6 · Grilla</a><a href="#rayo">7 · Raymarching</a><a href="#export">8 · GLSL completo</a><a href="#salida">9 · Archivo</a><a href="#glosario">Glosario</a>
+</div></nav>
+
+<section class="band step"><div class="wrap">
+  <div class="grid2">
+    <div class="txt">
+      <h2>La idea en una frase</h2>
+      <p>El editor no dibuja triángulos como un programa 3D común: dibuja con <dfn>raymarching</dfn>, que necesita saber, para cualquier punto del espacio, <em>a qué distancia está la superficie</em> y si el punto está adentro o afuera. Esa respuesta se llama <dfn>SDF</dfn> (Signed Distance Function, función de distancia con signo): un número positivo afuera, negativo adentro y cero justo sobre la superficie.</p>
+      <p>Todo el recorrido sirve para eso: convertir una lista de triángulos en una función <code>sdMesh(p)</code> que responda rápido y sin errores de signo. Primero en el editor, con ayuda de texturas en la placa de video, y al final como código puro dentro del archivo <code>.frag</code>.</p>
+      <p class="cap">Los gráficos usan un pato de goma generado en esta página. Sus números los calcula la página con versiones simplificadas de los mismos pasos; los números del sistema real están en el texto.</p>
+    </div>
+    <div class="card">
+      <div class="scroll"><table>
+        <thead><tr><th>Estación</th><th>Dónde corre</th><th>Qué produce</th></tr></thead>
+        <tbody>
+          <tr><td>1–2 · Importar</td><td>Navegador (three.js)</td><td>Triángulos sueltos + caja</td></tr>
+          <tr><td>3–5 · Datos exactos</td><td>Web Worker</td><td>Malla soldada, normales, BVH</td></tr>
+          <tr><td>6 · Grilla</td><td>Web Worker</td><td>Distancias en una caja de vóxeles</td></tr>
+          <tr><td>7 · Editor</td><td>Placa de video</td><td>La imagen, en vivo</td></tr>
+          <tr><td>8–9 · Exportar</td><td>Navegador</td><td>Un <code>.frag</code> sin texturas</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band step" id="leer"><div class="wrap grid2">
+  <div class="txt">
+    <h2>1. El OBJ es una lista de puntos y caras; se lee y se aplana en triángulos</h2>
+    <p>Un <dfn>OBJ</dfn> es un archivo de texto. Las líneas <code>v x y z</code> son <dfn>vértices</dfn> (puntos del espacio) y las líneas <code>f a b c</code> son caras que unen vértices por su número. Una <dfn>malla</dfn> es el conjunto de esas caras: una superficie hecha de polígonos planos, en general <dfn>triángulos</dfn>. Puede traer también <code>vn</code> (<dfn>normales</dfn>: la dirección hacia la que "mira" la superficie), <code>vt</code> (coordenadas de textura) y colores al final de cada <code>v</code>.</p>
+    <p>Se entra arrastrando el archivo al visor o con "⬆ Importar Malla". El lector de OBJ de three.js lo interpreta, parte los cuadriláteros en triángulos y aplica la posición de cada objeto. El sistema junta todo en una sola lista plana: 9 números por triángulo (3 esquinas × x, y, z). En esa lista un vértice compartido se repite en cada triángulo que lo usa; el paso 3 los vuelve a unir.</p>
+    <p>Si un objeto venía espejado (escala negativa), el importador invierte el orden de sus esquinas. El orden indica cuál es el lado de afuera, y sin esa corrección la pieza quedaría "al revés".</p>
+    <div class="copyrow"><button id="btnCopyObj" type="button">Copiar el OBJ del pato</button><span class="ok" id="copyMsg">Pegalo en un archivo <code>pato.obj</code> y probalo en el editor.</span></div>
+  </div>
+  <div>
+    <pre><code id="objText"></code></pre>
+    <div class="card"><div class="fig" id="figWire" role="img" aria-label="El pato dibujado con el borde de cada triángulo"><canvas></canvas></div>
+    <p class="cap">Cada triángulo con su borde. El cuerpo, la cabeza, el pico, la cola, las alas y los ojos son piezas separadas que se meten unas dentro de otras, como suele pasar en un modelo hecho a mano.</p></div>
+  </div>
+</div></section>
+
+<section class="band step" id="ubicar"><div class="wrap grid2">
+  <div class="txt">
+    <h2>2. La malla se ubica: eje hacia arriba, caja y centro</h2>
+    <p>Cada programa usa su convención de <dfn>eje hacia arriba</dfn>. El editor usa Y arriba. Los OBJ suelen venir así; los STL de Blender vienen con Z arriba y se giran con (x, y, z) → (x, z, −y). El archivo original nunca se modifica: la conversión se aplica al leer.</p>
+    <p>Con los vértices ya girados se calcula la <dfn>bounding box</dfn> (caja envolvente): la caja alineada a los ejes más chica que contiene toda la malla. Su centro pasa a ser el origen local de la malla: al agregarla a la escena como nodo <code>sdMesh</code>, rota y escala alrededor de ese punto.</p>
+    <p>El nodo tiene un parámetro de tamaño (el lado más largo) y escalas por eje. Con escala distinta por eje, la distancia que se devuelve es <code>sdMesh(p / S) · min(S)</code>: un poco más corta que la real, nunca más larga. Eso es lo que el raymarching necesita para no atravesar la superficie (paso 7). Mallas de más de 20 unidades entran normalizadas a tamaño 2, como si cambiaran de milímetros a metros.</p>
+    <div class="stats" id="bboxStats"></div>
+  </div>
+  <div class="card"><div class="fig" id="figBox" role="img" aria-label="El pato dentro de su caja envolvente, con el centro marcado"><canvas></canvas></div>
+  <p class="cap">La caja envolvente (líneas naranjas) y su centro, que pasa a ser el origen local. Los ejes: X rojo, Y verde, Z azul.</p></div>
+</div></section>
+
+<section class="band step" id="soldar"><div class="wrap grid2">
+  <div class="txt">
+    <h2>3. Los vértices repetidos se sueldan y cada pieza queda mirando hacia afuera</h2>
+    <p>El cálculo pesado corre en un <dfn>Web Worker</dfn> (un hilo aparte del navegador), así el editor sigue respondiendo mientras tanto. Lo primero es <dfn>soldar</dfn>: todas las esquinas con exactamente la misma posición pasan a ser un único vértice con un número. Desde ahí cada triángulo son 3 números de vértice, y se sabe qué triángulos comparten cada arista.</p>
+    <p>Con las aristas compartidas se arman las <dfn>piezas</dfn> (componentes conexas): grupos de triángulos unidos entre sí. A cada pieza cerrada se le mide el <dfn>volumen con signo</dfn>. Si da negativo, sus caras están al revés (el archivo las tenía hacia adentro) y se dan vuelta.</p>
+    <p>Una <dfn>arista abierta</dfn> es una que usa un solo triángulo: marca un agujero. Con "Cerrar agujeros" (activado por defecto), cada borde de agujero se rellena con triángulos en su plano, porque sin superficie cerrada no hay un "adentro" bien definido.</p>
+    <p>Por último se buscan <dfn>piezas que se cruzan</dfn>, como la cabeza del pato metida en el cuerpo. Una cara de la cabeza que queda enterrada dentro del cuerpo diría "afuera" para un punto que en realidad está adentro del pato. Para esas piezas el signo se toma de la unión: si el punto está adentro de cualquiera, está adentro.</p>
+    <div class="stats" id="weldStats"></div>
+  </div>
+  <div class="card"><div class="fig" id="figPieces" role="img" aria-label="El pato con cada pieza en un color distinto y los vértices soldados como puntos"><canvas></canvas></div>
+  <div class="legend" id="pieceLegend"></div>
+  <p class="cap">Cada pieza en su color, y los vértices soldados como puntos. Todas las piezas del pato tocan o atraviesan a otra, así que todas usan el signo de la unión.</p></div>
+</div></section>
+
+<section class="band step" id="signo"><div class="wrap grid2">
+  <div class="txt">
+    <h2>4. Cada vértice y cada arista guarda hacia dónde queda afuera: la pseudo-normal</h2>
+    <p>La distancia a la malla es la distancia al punto más cercano de su superficie. Para encontrarlo se usa, triángulo por triángulo, el algoritmo de punto más cercano de Ericson, que además dice si ese punto cayó en la cara, en una arista o en un vértice.</p>
+    <p>El signo sale de comparar la flecha que va de ese punto a <em>p</em> con la normal de lo que se tocó. En una cara, la normal de la cara alcanza. En un vértice o una arista no hay una sola normal, y elegir una de las caras vecinas da signos equivocados. Por eso se precalcula la <dfn>pseudo-normal</dfn> (Bærentzen y Aanæs): el promedio de las normales de las caras que se juntan ahí, pesado por el ángulo que cada cara abre en ese punto. Con ella el signo es correcto siempre, incluso en esquinas en punta.</p>
+    <p class="note">Regla: si la flecha (p − punto más cercano) apunta hacia el mismo lado que la pseudo-normal, <em>p</em> está afuera y la distancia es positiva; si no, está adentro y es negativa.</p>
+  </div>
+  <figure class="card">
+    <svg viewBox="0 0 520 340" role="img" aria-label="Dos caras que se juntan en una punta: el punto p queda más cerca de la punta, y la pseudo-normal decide que está afuera" style="width:100%;height:auto;color:var(--ink)">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      <marker id="arB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f2651b"/></marker></defs>
+      <path d="M40 300 L260 120 L480 300 Z" fill="#ffc61a" opacity=".9"/>
+      <path d="M40 300 L260 120 L480 300" fill="none" stroke="currentColor" stroke-width="2.5"/>
+      <text x="240" y="250">adentro del pato</text>
+      <line x1="150" y1="210" x2="95" y2="143" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="40" y="132">normal cara A</text>
+      <line x1="370" y1="210" x2="425" y2="143" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="380" y="132">normal cara B</text>
+      <line x1="260" y1="120" x2="260" y2="40" stroke="#f2651b" stroke-width="3.5" marker-end="url(#arB)"/>
+      <text x="270" y="44" style="fill:#f2651b;font-weight:600">pseudo-normal</text>
+      <circle cx="330" cy="70" r="6" fill="#1d6fb5"/>
+      <text x="342" y="74" style="font-weight:600">p</text>
+      <line x1="262" y1="118" x2="324" y2="75" stroke="#1d6fb5" stroke-width="2" stroke-dasharray="5 4"/>
+      <text x="300" y="112" style="font-size:13px">p − punta</text>
+      <circle cx="260" cy="120" r="5" fill="currentColor"/>
+    </svg>
+    <figcaption class="cap">Corte de una punta del pato. El punto más cercano a <em>p</em> es la punta misma. La flecha punteada y la pseudo-normal apuntan al mismo lado, así que <em>p</em> está afuera. Con la normal de la cara A sola, la cuenta saldría al revés.</figcaption>
+  </figure>
+</div></section>
+
+<section class="band step" id="arbol"><div class="wrap grid2">
+  <div class="txt">
+    <h2>5. Un árbol de cajas evita mirar todos los triángulos</h2>
+    <p>Medir la distancia a cada triángulo, para cada punto, es demasiado lento: millones de puntos por imagen por miles de triángulos. El <dfn>BVH</dfn> (Bounding Volume Hierarchy, jerarquía de volúmenes envolventes) resuelve eso: una caja que contiene todo, partida en dos cajas, cada una partida en dos, hasta llegar a hojas de pocos triángulos (4 en el editor). Para partir se ordenan los triángulos por su centro sobre el eje más largo de la caja y se corta por la mitad.</p>
+    <p>Al buscar el triángulo más cercano se visita primero la caja más cercana. Cualquier caja que queda más lejos que el mejor resultado encontrado hasta ese momento se descarta con todo lo que tiene adentro. Así se miran unas decenas de triángulos en vez de todos.</p>
+    <p>Todo se empaqueta en una <dfn>textura</dfn> (una imagen que vive en la memoria de la placa de video) de formato <dfn>RGBA32F</dfn>: cada <dfn>texel</dfn>, el "píxel" de la textura, guarda 4 números decimales de 32 bits. Van primero los nodos del árbol (2 texels: caja mínima y máxima), después cada vértice soldado (posición y pseudo-normal) y después cada triángulo (sus 3 vértices y las pseudo-normales de sus aristas). El shader los lee directo por número.</p>
+    <div class="ctl"><label for="bvhDepth">Profundidad del árbol</label><input type="range" id="bvhDepth" min="0" max="6" value="2"><b id="bvhDepthOut"></b></div>
+  </div>
+  <div>
+    <div class="card"><div class="fig" id="figBvh" role="img" aria-label="Cajas del árbol BVH alrededor del pato, en la profundidad elegida"><canvas></canvas></div>
+    <p class="cap">Las cajas del nivel elegido. En el nivel 0 hay una sola caja; cada nivel parte cada caja en dos.</p></div>
+    <p style="margin-top:16px;font-weight:600">Cómo se reparte la textura de datos del pato</p>
+    <div class="strip" id="packStrip"></div>
+    <div class="legend" id="packLegend"></div>
+  </div>
+</div></section>
+
+<section class="band step" id="grilla"><div class="wrap grid2">
+  <div class="txt">
+    <h2>6. La grilla guarda una distancia exacta en cada vóxel</h2>
+    <p>Con el árbol listo, el worker llena una <dfn>grilla</dfn> 3D: una caja dividida en cubitos iguales llamados <dfn>vóxeles</dfn> (los píxeles del espacio). La caja de la malla se agranda un 10 % de cada lado, y la resolución (64 por defecto, de 32 a 256) es la cantidad de muestras sobre el lado más largo. En cada esquina de la grilla se guarda la distancia con signo exacta a la malla, con el mismo cálculo que va a usar el shader.</p>
+    <p>Para ir rápido se aprovecha que la distancia es <dfn>1-Lipschitz</dfn>: entre dos puntos, la distancia nunca cambia más que lo que separa a los puntos. Entonces la distancia del vóxel vecino más un vóxel es un tope, y el árbol descarta todo lo que quede más lejos. El resultado es el mismo y sale mucho más rápido: el gorro de cocinero de muestra (1320 triángulos) tarda 0,3 s a resolución 64.</p>
+    <p>La grilla se sube como textura 3D. Entre muestras el shader usa <dfn>interpolación trilineal</dfn>: mezcla las 8 esquinas del cubito según qué tan cerca está el punto de cada una (en el dibujo, que es un corte, se ven 4). Esa mezcla puede errar a lo sumo √3 · vóxel, y ese margen se usa en el paso 7.</p>
+    <div class="ctl"><label for="gridRes">Vóxeles sobre el lado largo</label><select id="gridRes"><option value="0">Ninguno</option><option value="16">16</option><option value="32" selected>32</option><option value="64">64</option></select></div>
+  </div>
+  <div class="card"><div class="fig" id="figSlice" role="img" aria-label="Corte del pato por el medio con la distancia en colores: azul afuera, naranja adentro"><canvas></canvas></div>
+  <div class="legend"><span><i style="background:var(--outside)"></i>afuera (distancia positiva)</span><span><i style="background:var(--inside)"></i>adentro (negativa)</span><span><i style="background:#fff;border:1px solid var(--line)"></i>superficie (cero)</span></div>
+  <p class="cap">Corte del pato por su plano del medio. Cada franja es un salto igual de distancia, como las curvas de nivel de un mapa. Los puntos son las muestras de la grilla.</p></div>
+</div></section>
+
+<section class="band step" id="rayo"><div class="wrap">
+  <div class="grid2">
+    <div class="txt">
+      <h2>7. El shader del editor marcha cada rayo con esas distancias</h2>
+      <p>Un <dfn>shader</dfn> es un programa que corre en la placa de video, una vez por píxel y en paralelo. Se escribe en <dfn>GLSL</dfn>. El editor genera uno con toda la escena y le pasa las texturas de la malla como <dfn>uniforms</dfn> (valores que el programa recibe de afuera).</p>
+      <p>Para cada píxel sale un rayo desde la cámara. El <dfn>raymarching</dfn> por <em>sphere tracing</em> avanza por el rayo de a saltos: en cada punto pregunta la distancia a la escena, y como nada está más cerca que eso, puede saltar exactamente esa distancia sin atravesar nada. Cuando la distancia baja de <code>det</code> (0,001) llegó a la superficie. Si se pasa de 100 unidades, o hace 100 pasos, no tocó nada.</p>
+      <p><code>sdMesh_&lt;id&gt;(p)</code> responde así: lee la grilla, y si está lejos de la superficie (más de 2 × √3 × vóxel) devuelve ese valor menos el margen, un salto seguro y barato. Cerca de la superficie recorre el árbol de cajas de la textura de datos y calcula la distancia exacta a los triángulos. Por eso la superficie que se ve es la de los triángulos, sin el escalonado de la grilla.</p>
+      <p>La <dfn>normal</dfn> de la superficie (para iluminar) sale de evaluar la escena en 4 puntos alrededor del impacto, en forma de tetraedro, y ver hacia dónde crece la distancia. Con sombreado suave, el primero de esos 4 llamados guarda la normal interpolada de los vértices y los otros 3 la reusan sin volver a buscar.</p>
+      <p>Las uniones, restas y uniones suaves con otras formas (<dfn>CSG</dfn>) son operaciones sobre estas distancias: mínimo, máximo y mezclas. Si hay una unión suave entre mallas que se cruzan, la zona exacta se agranda según el radio de la mezcla, para que la unión no herede los facetados de la grilla.</p>
+    </div>
+    <div>
+      <div class="card"><div class="fig" id="figTrace" role="img" aria-label="Sphere tracing: un rayo avanza sobre el corte del pato con círculos del tamaño de la distancia en cada paso"><canvas></canvas></div>
+      <div class="ctl"><label for="rayY">Altura del rayo</label><input type="range" id="rayY" min="-70" max="150" value="95"><span id="rayOut"></span></div>
+      <p class="cap">Cada círculo tiene de radio la distancia en ese punto: adentro del círculo no hay nada, así que se puede saltar hasta su borde. Cerca de la superficie los saltos se achican.</p></div>
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:28px">
+    <div class="card"><div class="fig" id="figRender" role="img" aria-label="Imagen del pato obtenida por raymarching"><canvas></canvas></div>
+    <div class="ctl"><button id="btnSteps" type="button">Ver pasos por píxel</button></div>
+    <p class="cap" id="renderCap">Imagen hecha por raymarching en esta página: un rayo por píxel, normal por tetraedro y luz difusa. Para que corra en el navegador, este pato usa elipsoides analíticos en vez de su malla.</p></div>
+    <div class="txt">
+      <h3>Qué cuesta cada píxel</h3>
+      <p>Con "Ver pasos por píxel" el color pasa a indicar cuántos saltos dio cada rayo: oscuro son pocos, claro son muchos. Los rayos que rozan el contorno del pato son los más caros, porque avanzan en saltos cortitos paralelos a la superficie.</p>
+      <p>Cuando todos los nodos de la escena son mallas con distancia exacta, el editor salta la distancia entera (factor 1). Si hay deformaciones que pueden alargar la distancia (torsión, desplazamiento, repeticiones), usa un factor menor para no pasarse. Con el gorro de cocinero, pasar de 0,6 a 1,0 eliminó 5 agujeros en el contorno y ahorró un 40 % de pasos.</p>
+      <h3>Colores y texturas</h3>
+      <p>Si el archivo trae colores (de material o por vértice), cada triángulo guarda el color de sus esquinas y el shader lo interpola en el punto de impacto. Las texturas de imagen del GLB se suben aparte y se leen con las coordenadas UV de cada esquina.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band step" id="export"><div class="wrap">
+  <h2>8. "⬇ GLSL completo" mete la malla adentro del código</h2>
+  <div class="grid2">
+    <div class="txt">
+      <p>El shader del editor depende de texturas que solo existen en esta página. El GLSL completo tiene que funcionar pegado en cualquier editor <dfn>WebGL1</dfn>, que habla <dfn>GLSL ES 1.00</dfn>: sin texturas propias y sin listas de valores escritas en el código. Todo dato tiene que estar escrito como código.</p>
+      <p>El límite real es el tiempo de compilación. En Windows, Chrome traduce el shader a <dfn>D3D</dfn> (Direct3D) mediante ANGLE, y el compilador hace <dfn>inlining</dfn>: copia el cuerpo de cada función en cada lugar donde se la llama. También <dfn>desenrolla bucles</dfn>, es decir, copia el cuerpo una vez por vuelta cuando sabe cuántas vueltas hay. Un dato metido mal puede tardar minutos en compilar o colgar la placa. Medido en Chrome/D3D11: 1024 triángulos compilan en 9 s, 1320 en 14 s y 2048 en 28 s.</p>
+      <h3>Qué forma toma cada malla</h3>
+      <div class="flow" aria-label="Orden de decisión del export">
+        <div class="q"><div class="ask">¿Es simétrica de verdad (giros alrededor de un eje, con o sin espejo)?</div><div class="yes">Se guarda una sola cuña y el shader pliega <em>p</em> hacia ella. El pato es simétrico de izquierda a derecha: quedaría la mitad.</div></div>
+        <div class="q"><div class="ask">¿Tiene piezas cerradas repetidas (copias rotadas o trasladadas)?</div><div class="yes">Cada pieza distinta va una vez, y cada copia es una rotación + traslación.</div></div>
+        <div class="q"><div class="ask">¿Es cerrada y tiene hasta 2048 triángulos?</div><div class="yes">Triángulos exactos en clusters (lo que sigue).</div></div>
+        <div class="q"><div class="ask">¿Es abierta y tiene hasta 1000?</div><div class="yes">Todos los triángulos, con signo por winding number.</div></div>
+        <div class="q"><div class="ask">¿Tiene la red neuronal entrenada?</div><div class="no">La red, aproximada. Si no está entrenada, no se exporta y se avisa.</div></div>
+      </div>
+      <p class="cap">Una malla cerrada no tiene agujeros, así que su adentro está bien definido. En una abierta, el <dfn>winding number</dfn> cuenta cuántas veces la superficie envuelve al punto: alrededor de 1 es adentro, alrededor de 0 es afuera. Es más robusto con agujeros, pero hay que sumar todos los triángulos en cada consulta.</p>
+    </div>
+    <div>
+      <div class="card"><div class="fig" id="figClusters" role="img" aria-label="El pato con cada cluster de hasta 16 triángulos en un color"><canvas></canvas></div>
+      <p class="cap" id="clusterCap"></p></div>
+    </div>
+  </div>
+
+  <div class="grid2" style="margin-top:28px">
+    <div class="txt">
+      <h3>Clusters: hojas grandes del mismo árbol</h3>
+      <p>Para el export se rearma el árbol con hojas de hasta 16 triángulos: cada hoja es un <dfn>cluster</dfn> con su caja. Se escriben tres tablas:</p>
+      <ul>
+        <li><code>meshVert_</code>: cada vértice único con su posición, escrita con la menor cantidad de decimales que reproduce exacto el mismo <dfn>float32</dfn>, y su pseudo-normal.</li>
+        <li><code>meshTriIdx_</code>: los 3 números de vértice de cada triángulo, ordenados por cluster.</li>
+        <li><code>meshClus_</code>: la caja, el primer triángulo y la cantidad de cada cluster.</li>
+      </ul>
+      <p>Se agrega una tabla de arranque de 4 × 4 × 4 celdas. Para cada celda de la caja guarda el cluster con el triángulo más cercano, así la búsqueda empieza con una distancia chica y descarta casi todo el resto.</p>
+      <h3>Tablas sin listas: árboles de <code>if</code></h3>
+      <p>Como GLSL ES 1.00 no admite listas con valores, cada tabla es una búsqueda binaria hecha de <code>if</code>: para un índice <em>i</em> se compara contra la mitad, después contra la mitad de la mitad, y en la hoja solo hay asignaciones. Son unas log₂(N) comparaciones por lectura, y la tabla aparece una sola vez en el código.</p>
+    </div>
+    <figure class="card">
+      <svg id="treeSvg" viewBox="0 0 560 300" role="img" aria-label="Árbol binario de if que lleva del índice i a los datos del vértice i" style="width:100%;height:auto;color:var(--ink)"></svg>
+      <figcaption class="cap">Lectura del vértice <em>i</em> en una tabla de 8 vértices: 3 comparaciones y una asignación.</figcaption>
+    </figure>
+  </div>
+
+  <div class="txt" style="margin-top:28px;max-width:900px">
+    <h3>Un solo bucle para todo</h3>
+    <p>Cada función de datos tiene que aparecer una sola vez, porque el compilador copiaría cada llamada. Por eso la búsqueda es un único bucle. En cada vuelta hace una de dos cosas: lee la cabecera del cluster siguiente, o evalúa un triángulo del cluster actual. Si la caja del cluster queda más lejos que la mejor distancia encontrada hasta ese momento, se saltea entera y el resultado no cambia. Los 3 vértices se leen en otro bucle de 3 vueltas alrededor de una sola llamada.</p>
+    <div class="loop" aria-label="Ejemplo de vueltas del bucle"><span class="h">cluster 7</span><span class="t">tri</span><span class="t">tri</span><span class="t">tri</span><span class="t">tri</span><span class="h">cluster 8</span><span class="s">lejos</span><span class="h">cluster 9</span><span class="s">lejos</span><span class="h">cluster 10</span><span class="t">tri</span><span class="t">tri</span><span class="h">cluster 11</span><span class="s">lejos</span><span class="h">…</span></div>
+    <p>Para que el compilador no desenrolle, cada bucle corta con <code>if (i &gt;= n) break;</code> donde <code>n = N + int(min(time, 0.0))</code>. Ese valor siempre vale N, pero el compilador no lo puede saber de antemano. El signo se decide igual que en el editor, con la pseudo-normal: el resultado es idéntico al de la vista exacta. Con el gorro de cocinero se evalúan unos 47 de sus 1320 triángulos por consulta.</p>
+    <h3>Colores, texturas, simetría y copias</h3>
+    <p>Con colores del archivo, cada vértice lleva también su color, y un vértice con dos colores se parte en dos. Una textura puede ir reducida a 16, 32 o 64 texels por lado como una tabla más, y se lee con mezcla bilineal: color = color base × textura. Cuesta compilación: con <code>textura.glb</code> son 3 s sin textura, 5 s a 16 y 11 s a 32.</p>
+    <p>La simetría guarda una cuña y pliega el punto hacia ella con un ángulo, un módulo y un espejo. Las copias guardan cada pieza una vez; para cada copia el punto se lleva a su marco con una matriz de rotación, y el resultado es la distancia más chica de todas. Si la malla tiene demasiados triángulos, queda la <dfn>red neuronal</dfn> (SIREN): una función aprendida que aproxima la distancia con capas de senos. Se entrena en otro worker y se escribe como multiplicaciones de matrices de 4 × 4.</p>
+  </div>
+</div></section>
+
+<section class="band step" id="salida"><div class="wrap grid2">
+  <div class="txt">
+    <h2>9. Lo que sale es un .frag de GLSL ES 1.00 listo para pegar</h2>
+    <p>"⬇ GLSL completo" descarga <code>sdf-shader-completo.frag</code> y lo copia al portapapeles. Un aviso dice el tamaño y cómo fue cada malla: exacta, plegada por simetría, como copias o como red. Antes de escribir el código se borran las funciones de la plantilla que nadie usa.</p>
+    <p>El archivo usa <code>uniform float time</code> y <code>uniform vec2 resolution</code>, que dan los editores de shaders, y escribe <code>gl_FragColor</code>. Adentro están: la escena como valores fijos, la cámara, las tablas de la malla, <code>sdMesh_&lt;id&gt;</code> con su bucle, <code>de(p)</code> con la combinación de nodos, <code>march</code>, <code>normal</code> y <code>shade</code>.</p>
+    <p>Para saber de antemano cuánto va a tardar, "⏱ Medir compilación del GLSL completo" (en el inspector de la malla) lo compila en un contexto WebGL1 aparte y mide el tiempo en tu máquina sin trabar la página.</p>
+    <div class="stats" id="exportStats"></div>
+  </div>
+  <div>
+    <pre><code id="glslText"></code></pre>
+    <p class="cap">Comienzo de la tabla de vértices y de la función de distancia, con el formato que genera el sistema y los primeros vértices de un cluster del pato.</p>
+  </div>
+</div></section>
+
+<section class="band" id="glosario"><div class="wrap">
+  <h2>Glosario</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+    <tbody id="gloss"></tbody>
+  </table></div>
+  <footer style="margin-top:28px">Basado en el código del editor (mesh-import.js, mesh-exact-data.js, sdf-bake-worker.js, shader-mesh.js, shader-generator.js, full-glsl-export.js). Las mediciones de tiempo son de Chrome con Direct3D 11 y figuran en CLAUDE.md.</footer>
+</div></section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const fmtN = n => Number(n).toLocaleString('es-AR');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------------- El pato: elipsoides teselados (piezas separadas que se cruzan, como un modelo hecho a mano)
+const eyeDir = (() => { const d = [0.31, 0.13, 0.24], l = Math.hypot(...d); return d.map(v => v / l * 0.47); })();
+const PARTS = [
+  { name: 'cuerpo', c: [0, 0, 0], r: [1.15, 0.72, 0.85], lat: 12, lon: 20, col: '#ffc61a' },
+  { name: 'cabeza', c: [0.62, 0.95, 0], r: [0.48, 0.48, 0.48], lat: 10, lon: 16, col: '#ffc61a' },
+  { name: 'pico', c: [1.08, 0.86, 0], r: [0.32, 0.09, 0.2], lat: 6, lon: 12, col: '#f2651b' },
+  { name: 'cola', c: [-1.02, 0.42, 0], r: [0.36, 0.24, 0.32], lat: 6, lon: 10, col: '#ffc61a' },
+  { name: 'ala izq.', c: [-0.12, 0.16, 0.76], r: [0.5, 0.26, 0.13], lat: 6, lon: 10, col: '#f2b200' },
+  { name: 'ala der.', c: [-0.12, 0.16, -0.76], r: [0.5, 0.26, 0.13], lat: 6, lon: 10, col: '#f2b200' },
+  { name: 'ojo izq.', c: [0.62 + eyeDir[0], 0.95 + eyeDir[1], eyeDir[2]], r: [0.07, 0.07, 0.07], lat: 4, lon: 8, col: '#1a1a1a' },
+  { name: 'ojo der.', c: [0.62 + eyeDir[0], 0.95 + eyeDir[1], -eyeDir[2]], r: [0.07, 0.07, 0.07], lat: 4, lon: 8, col: '#1a1a1a' }
+];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+const TRIS = [];       // { a, b, c, n, piece }
+const OBJV = [], OBJF = []; // OBJ indexado (por pieza)
+PARTS.forEach((P, pi) => {
+  const base = OBJV.length;
+  const V = [[P.c[0], P.c[1] + P.r[1], P.c[2]]];
+  for (let i = 1; i < P.lat; i++) for (let j = 0; j < P.lon; j++) {
+    const th = Math.PI * i / P.lat, ph = 2 * Math.PI * j / P.lon;
+    V.push([P.c[0] + P.r[0] * Math.sin(th) * Math.cos(ph), P.c[1] + P.r[1] * Math.cos(th), P.c[2] + P.r[2] * Math.sin(th) * Math.sin(ph)]);
+  }
+  V.push([P.c[0], P.c[1] - P.r[1], P.c[2]]);
+  const R = (i, j) => 1 + (i - 1) * P.lon + (j % P.lon);
+  const F = [];
+  for (let j = 0; j < P.lon; j++) {
+    F.push([0, R(1, j + 1), R(1, j)]);
+    for (let i = 1; i < P.lat - 1; i++) F.push([R(i, j), R(i, j + 1), R(i + 1, j + 1)], [R(i, j), R(i + 1, j + 1), R(i + 1, j)]);
+    F.push([V.length - 1, R(P.lat - 1, j), R(P.lat - 1, j + 1)]);
+  }
+  V.forEach(v => OBJV.push(v.map(x => +x.toFixed(5))));
+  F.forEach(f => {
+    let [a, b, c] = f.map(k => OBJV[base + k]);
+    let n = cross(sub(b, a), sub(c, a));
+    const g = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+    if (dot(n, sub(g, P.c)) < 0) { [b, c] = [c, b]; f = [f[0], f[2], f[1]]; n = n.map(x => -x); }
+    OBJF.push(f.map(k => base + k + 1));
+    TRIS.push({ a, b, c, n: norm(n), piece: pi });
+  });
+});
+const T = TRIS.length;
+const BB = TRIS.reduce((B, t) => { for (const p of [t.a, t.b, t.c]) for (let k = 0; k < 3; k++) { B.min[k] = Math.min(B.min[k], p[k]); B.max[k] = Math.max(B.max[k], p[k]); } return B; }, { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] });
+const CEN = BB.min.map((v, k) => (v + BB.max[k]) / 2), SIZE = BB.max.map((v, k) => v - BB.min[k]);
+// soldar
+const weld = new Map(); TRIS.forEach(t => [t.a, t.b, t.c].forEach(p => { const key = p.join(','); if (!weld.has(key)) weld.set(key, p); }));
+const WV = [...weld.values()];
+
+// ---------------- BVH (corte por la mediana del eje más largo)
+function buildBVH(ids, leaf, depth = 0) {
+  const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  for (const i of ids) for (const p of [TRIS[i].a, TRIS[i].b, TRIS[i].c]) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); }
+  const node = { mn, mx, depth, ids: null, l: null, r: null };
+  if (ids.length <= leaf) { node.ids = ids; return node; }
+  const ax = [0, 1, 2].reduce((b, k) => (mx[k] - mn[k] > mx[b] - mn[b] ? k : b), 0);
+  const cen = i => TRIS[i].a[ax] + TRIS[i].b[ax] + TRIS[i].c[ax];
+  const s = ids.slice().sort((p, q) => cen(p) - cen(q)), h = s.length >> 1;
+  node.l = buildBVH(s.slice(0, h), leaf, depth + 1); node.r = buildBVH(s.slice(h), leaf, depth + 1);
+  return node;
+}
+const ALL = TRIS.map((_, i) => i);
+const BVH4 = buildBVH(ALL, 4), BVH16 = buildBVH(ALL, 16);
+const walk = (n, f) => { f(n); if (n.l) { walk(n.l, f); walk(n.r, f); } };
+let nodes4 = 0, maxDepth = 0; walk(BVH4, n => { nodes4++; maxDepth = Math.max(maxDepth, n.depth); });
+const clusters = []; walk(BVH16, n => { if (n.ids) clusters.push(n); });
+const clusterOf = new Int32Array(T); clusters.forEach((c, k) => c.ids.forEach(i => { clusterOf[i] = k; }));
+
+// ---------------- Distancia exacta a los triángulos (Ericson) + signo de la unión de piezas
+function closestPt(p, a, b, c) {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const d1 = dot(ab, ap), d2 = dot(ac, ap); if (d1 <= 0 && d2 <= 0) return a;
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return b;
+  const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]]; }
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return c;
+  const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]]; }
+  const va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [b[0] + w * (c[0] - b[0]), b[1] + w * (c[1] - b[1]), b[2] + w * (c[2] - b[2])]; }
+  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+  return [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w];
+}
+const boxD2 = (p, n) => { let s = 0; for (let k = 0; k < 3; k++) { const q = Math.max(n.mn[k] - p[k], 0, p[k] - n.mx[k]); s += q * q; } return s; };
+function nearest2(p) {
+  let best = 1e18; const st = [BVH4];
+  while (st.length) {
+    const n = st.pop(); if (boxD2(p, n) >= best) continue;
+    if (n.ids) { for (const i of n.ids) { const t = TRIS[i], q = closestPt(p, t.a, t.b, t.c), d = sub(p, q), d2 = dot(d, d); if (d2 < best) best = d2; } }
+    else { const a = boxD2(p, n.l), b = boxD2(p, n.r); if (a < b) st.push(n.r, n.l); else st.push(n.l, n.r); }
+  }
+  return best;
+}
+const insideAny = p => PARTS.some(P => ((p[0] - P.c[0]) / P.r[0]) ** 2 + ((p[1] - P.c[1]) / P.r[1]) ** 2 + ((p[2] - P.c[2]) / P.r[2]) ** 2 < 1);
+const sdf = p => (insideAny(p) ? -1 : 1) * Math.sqrt(nearest2(p));
+
+// ---------------- Dibujo 3D (algoritmo del pintor, luz difusa)
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const L = norm([0.45, 0.8, 0.55]);
+function setup(fig) {
+  const cv = fig.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+  const W = fig.clientWidth, H = fig.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  return { g, W, H };
+}
+function draw3D(fig, st, opt = {}) {
+  const { g, W, H } = setup(fig);
+  if (opt.bg) { g.fillStyle = opt.bg; g.fillRect(0, 0, W, H); }
+  const cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+  const s = Math.min(W / 3.3, H / 2.5) * (opt.zoom || 1);
+  const rot = p => { const x = p[0] - CEN[0], y = p[1] - CEN[1], z = p[2] - CEN[2]; const x1 = x * cy + z * sy, z1 = -x * sy + z * cy; return [x1, y * cp - z1 * sp, y * sp + z1 * cp]; };
+  const proj = p => { const r = rot(p), k = 1 / (1 - r[2] * 0.08); return [W / 2 + r[0] * s * k, H / 2 - r[1] * s * k, r[2]]; };
+  const list = [];
+  TRIS.forEach((t, i) => {
+    if (opt.hide && opt.hide(t, i)) return;
+    const A = proj(t.a), B = proj(t.b), C = proj(t.c);
+    const area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+    if (area >= 0) return; // cara de atrás
+    list.push({ A, B, C, z: A[2] + B[2] + C[2], t, i });
+  });
+  list.sort((p, q) => p.z - q.z);
+  for (const f of list) {
+    const base = hex(opt.color ? opt.color(f.t, f.i) : PARTS[f.t.piece].col);
+    const k = 0.42 + 0.58 * Math.max(0, dot(f.t.n, L));
+    g.beginPath(); g.moveTo(f.A[0], f.A[1]); g.lineTo(f.B[0], f.B[1]); g.lineTo(f.C[0], f.C[1]); g.closePath();
+    g.fillStyle = `rgb(${base.map(v => Math.round(v * k)).join(',')})`; g.fill();
+    if (opt.edges) { g.strokeStyle = opt.edges; g.lineWidth = 0.6; g.stroke(); } else { g.strokeStyle = g.fillStyle; g.lineWidth = 0.5; g.stroke(); }
+  }
+  if (opt.overlay) opt.overlay(g, proj, W, H);
+}
+function boxLines(g, proj, mn, mx, color, w) {
+  const P = k => proj([k & 1 ? mx[0] : mn[0], k & 2 ? mx[1] : mn[1], k & 4 ? mx[2] : mn[2]]);
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  g.strokeStyle = color; g.lineWidth = w; g.beginPath();
+  for (const [a, b] of E) { const A = P(a), B = P(b); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); }
+  g.stroke();
+}
+const hsl = k => { const h = (k * 137.508) % 360; const c = (1 - Math.abs(2 * 0.58 - 1)) * 0.7, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = 0.58 - c / 2; const [r, g2, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]; return '#' + [r, g2, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join(''); };
+const css = v => getComputedStyle(document.body).getPropertyValue(v).trim();
+
+// ---------------- Figuras
+const figs = [];
+function fig3D(id, st, opt, interactive = true) {
+  const el = $(id); if (!el) return null;
+  const f = { el, st, draw: () => draw3D(el, st, typeof opt === 'function' ? opt() : opt) };
+  if (interactive) {
+    let drag = null;
+    el.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; st.spin = false; el.setPointerCapture(e.pointerId); });
+    el.addEventListener('pointermove', e => { if (!drag) return; st.yaw += (e.clientX - drag[0]) * 0.01; st.pitch = Math.max(-1.2, Math.min(1.2, st.pitch + (e.clientY - drag[1]) * 0.01)); drag = [e.clientX, e.clientY]; f.draw(); });
+    el.addEventListener('pointerup', () => { drag = null; });
+    el.style.touchAction = 'none'; el.style.cursor = 'grab';
+  }
+  figs.push(f); return f;
+}
+const hero = fig3D('figHero', { yaw: -0.7, pitch: 0.25, spin: !reduce }, { edges: 'rgba(20,33,43,.35)', zoom: 1.05 });
+fig3D('figWire', { yaw: -0.5, pitch: 0.3 }, { edges: 'rgba(20,33,43,.7)' });
+fig3D('figBox', { yaw: -0.6, pitch: 0.35 }, { zoom: 0.85, overlay: (g, proj) => {
+  boxLines(g, proj, BB.min, BB.max, '#f2651b', 2);
+  const c = proj(CEN);
+  [[1, 0, 0, '#d62b2b'], [0, 1, 0, '#2a9d3a'], [0, 0, 1, '#1d6fb5']].forEach(([x, y, z, col]) => { const e = proj([CEN[0] + 0.6 * x, CEN[1] + 0.6 * y, CEN[2] + 0.6 * z]); g.strokeStyle = col; g.lineWidth = 3; g.beginPath(); g.moveTo(c[0], c[1]); g.lineTo(e[0], e[1]); g.stroke(); });
+  g.fillStyle = '#13212b'; g.beginPath(); g.arc(c[0], c[1], 5, 0, 7); g.fill();
+} });
+fig3D('figPieces', { yaw: -0.5, pitch: 0.35 }, { color: t => hsl(t.piece + 2), overlay: (g, proj) => {
+  g.fillStyle = 'rgba(19,33,43,.75)';
+  for (const v of WV) { const p = proj(v); if (p[2] > -0.1) { g.fillRect(p[0] - 1.2, p[1] - 1.2, 2.4, 2.4); } }
+} });
+let bvhLevel = 2;
+fig3D('figBvh', { yaw: -0.55, pitch: 0.35 }, () => ({ color: () => '#ffd75a', overlay: (g, proj) => {
+  let k = 0; walk(BVH4, n => { if (n.depth === bvhLevel || (n.ids && n.depth < bvhLevel)) boxLines(g, proj, n.mn, n.mx, hsl(k++), 1.6); });
+} }));
+fig3D('figClusters', { yaw: -0.5, pitch: 0.3 }, { color: (t, i) => hsl(clusterOf[i]) });
+
+// ---------------- Corte 2D (plano z = 0): campo de distancias exacto a la malla
+const SX = [-1.75, 1.75], SY = [-1.05, 1.75];
+const FW = 175, FH = Math.round(FW * (SY[1] - SY[0]) / (SX[1] - SX[0]));
+let field = null, fieldImg = null;
+function buildField() {
+  field = new Float32Array(FW * FH);
+  for (let j = 0; j < FH; j++) for (let i = 0; i < FW; i++) {
+    const x = SX[0] + (i + 0.5) / FW * (SX[1] - SX[0]), y = SY[1] - (j + 0.5) / FH * (SY[1] - SY[0]);
+    field[i + FW * j] = sdf([x, y, 0]);
+  }
+  const c = document.createElement('canvas'); c.width = FW; c.height = FH;
+  const g = c.getContext('2d'), im = g.createImageData(FW, FH);
+  const out = [0.16, 0.46, 0.78], inn = [0.93, 0.52, 0.16];
+  for (let k = 0; k < field.length; k++) {
+    const d = field[k], base = d > 0 ? out : inn;
+    let f = 1 - Math.exp(-5 * Math.abs(d)); f = 0.35 + 0.65 * f; f *= 0.82 + 0.18 * Math.cos(55 * d);
+    let col = base.map(v => v * f + (1 - f) * 0.97 * (d > 0 ? 0.92 : 1));
+    if (Math.abs(d) < 0.012) col = [1, 1, 1];
+    im.data.set([...col.map(v => Math.round(Math.min(1, v) * 255)), 255], 4 * k);
+  }
+  g.putImageData(im, 0, 0); fieldImg = c;
+}
+function sliceView(fig) {
+  const { g, W, H } = setup(fig);
+  const ar = (SX[1] - SX[0]) / (SY[1] - SY[0]);
+  let w = W, h = W / ar; if (h > H) { h = H; w = H * ar; }
+  const ox = (W - w) / 2, oy = (H - h) / 2;
+  g.fillStyle = css('--panel') || '#eee'; g.fillRect(0, 0, W, H);
+  g.imageSmoothingEnabled = true; g.drawImage(fieldImg, ox, oy, w, h);
+  const toS = (x, y) => [ox + (x - SX[0]) / (SX[1] - SX[0]) * w, oy + (SY[1] - y) / (SY[1] - SY[0]) * h];
+  return { g, toS, sc: w / (SX[1] - SX[0]) };
+}
+const sliceFig = { el: $('figSlice'), draw() {
+  if (!fieldImg) return;
+  const { g, toS } = sliceView(this.el);
+  const res = +$('gridRes').value; if (!res) return;
+  const maxDim = Math.max(...SIZE), margin = 0.1 * maxDim, vox = (maxDim + 2 * margin) / (res - 1);
+  for (let x = CEN[0] - Math.floor((SIZE[0] / 2 + margin) / vox) * vox; x <= BB.max[0] + margin; x += vox)
+    for (let y = CEN[1] - Math.floor((SIZE[1] / 2 + margin) / vox) * vox; y <= BB.max[1] + margin; y += vox) {
+      const d = sdf([x, y, 0]), [sx, sy] = toS(x, y);
+      g.fillStyle = d < 0 ? 'rgba(120,40,0,.85)' : 'rgba(10,40,80,.6)';
+      g.beginPath(); g.arc(sx, sy, res > 40 ? 1.3 : 2.2, 0, 7); g.fill();
+    }
+} };
+figs.push(sliceFig);
+const traceFig = { el: $('figTrace'), draw() {
+  if (!fieldImg) return;
+  const { g, toS, sc } = sliceView(this.el);
+  const y0 = +$('rayY').value / 100, dir = norm([1, -0.12, 0]);
+  let p = [SX[0] + 0.05, y0, 0], steps = 0, hit = false, td = 0;
+  g.lineWidth = 1.5;
+  const pts = [];
+  for (; steps < 60; steps++) {
+    const d = sdf(p); pts.push([p.slice(), d]);
+    if (d < 0.004) { hit = true; break; }
+    td += d; p = [p[0] + dir[0] * d, p[1] + dir[1] * d, 0];
+    if (p[0] > SX[1] || p[1] < SY[0]) break;
+  }
+  const [ax, ay] = toS(SX[0] + 0.05, y0), [bx, by] = toS(p[0], p[1]);
+  g.strokeStyle = '#13212b'; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.setLineDash([]);
+  for (const [q, d] of pts) {
+    const [sx, sy] = toS(q[0], q[1]);
+    g.strokeStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.arc(sx, sy, Math.abs(d) * sc, 0, 7); g.stroke();
+    g.fillStyle = '#13212b'; g.beginPath(); g.arc(sx, sy, 3, 0, 7); g.fill();
+  }
+  if (hit) { g.fillStyle = '#f2651b'; g.beginPath(); g.arc(bx, by, 6, 0, 7); g.fill(); }
+  $('rayOut').textContent = hit ? `toca en ${steps + 1} pasos` : `no toca (${steps} pasos)`;
+} };
+figs.push(traceFig);
+
+// ---------------- Imagen por raymarching (elipsoides analíticos, como en un shader)
+function sdEll(p, c, r) { const q = [(p[0] - c[0]) / r[0], (p[1] - c[1]) / r[1], (p[2] - c[2]) / r[2]]; const k0 = Math.hypot(...q); const k1 = Math.hypot(q[0] / r[0], q[1] / r[1], q[2] / r[2]); return k0 * (k0 - 1) / k1; }
+function de(p) { let d = 1e9, m = 0; PARTS.forEach((P, i) => { const e = sdEll(p, P.c, P.r); if (e < d) { d = e; m = i; } }); return [d, m]; }
+let showSteps = false, rayImg = null, rayStepsImg = null;
+function rayRender() {
+  const RW = 260, RH = 190, img = new ImageData(RW, RH), imS = new ImageData(RW, RH);
+  const eye = [2.3, 1.5, 3.4], look = [0.05, 0.3, 0], fw = norm(sub(look, eye)), rt = norm(cross(fw, [0, 1, 0])), up = cross(rt, fw);
+  const e = 0.001, K = [[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1]];
+  for (let j = 0; j < RH; j++) for (let i = 0; i < RW; i++) {
+    const u = (i - RW / 2) / RH, v = -(j - RH / 2) / RH;
+    const dir = norm([fw[0] * 1.6 + rt[0] * u + up[0] * v, fw[1] * 1.6 + rt[1] * u + up[1] * v, fw[2] * 1.6 + rt[2] * u + up[2] * v]);
+    let td = 0, d = 1, m = 0, s = 0, p = eye;
+    for (; s < 100; s++) { p = [eye[0] + dir[0] * td, eye[1] + dir[1] * td, eye[2] + dir[2] * td]; [d, m] = de(p); if (d < 0.001 || td > 20) break; td += d; }
+    let col;
+    if (d < 0.001) {
+      const n = norm(K.reduce((a, k) => { const v = de([p[0] + k[0] * e, p[1] + k[1] * e, p[2] + k[2] * e])[0]; return [a[0] + k[0] * v, a[1] + k[1] * v, a[2] + k[2] * v]; }, [0, 0, 0]));
+      const dif = Math.max(0, dot(n, L)), h = norm(sub(L, dir)), spec = Math.pow(Math.max(0, dot(n, h)), 40) * 0.5;
+      col = hex(PARTS[m].col).map(c => Math.min(255, c * (0.32 + 0.68 * dif) + 255 * spec));
+    } else { const t = (j / RH); col = [29 + 30 * t, 111 + 30 * t, 181 + 20 * t]; }
+    img.data.set([...col.map(Math.round), 255], 4 * (i + RW * j));
+    const q = Math.min(1, s / 60), sc = [Math.round(20 + 235 * q), Math.round(30 + 190 * q * q), Math.round(60 + 40 * q)];
+    imS.data.set([...sc, 255], 4 * (i + RW * j));
+  }
+  const mk = im => { const c = document.createElement('canvas'); c.width = RW; c.height = RH; c.getContext('2d').putImageData(im, 0, 0); return c; };
+  rayImg = mk(img); rayStepsImg = mk(imS);
+}
+const renderFig = { el: $('figRender'), draw() {
+  const src = showSteps ? rayStepsImg : rayImg; if (!src) return;
+  const { g, W, H } = setup(this.el);
+  const ar = src.width / src.height; let w = W, h = W / ar; if (h > H) { h = H; w = H * ar; }
+  g.imageSmoothingEnabled = true; g.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
+} };
+figs.push(renderFig);
+
+// ---------------- Textos con números del pato
+$('heroCount').textContent = fmtN(T);
+const statHTML = arr => arr.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+const f2 = v => v.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+$('bboxStats').innerHTML = statHTML([[`${f2(SIZE[0])} × ${f2(SIZE[1])} × ${f2(SIZE[2])}`, 'tamaño de la caja'], [`(${f2(CEN[0])}, ${f2(CEN[1])}, 0)`, 'centro: nuevo origen']]);
+$('weldStats').innerHTML = statHTML([[fmtN(3 * T), 'esquinas leídas'], [fmtN(WV.length), 'vértices soldados'], [String(PARTS.length), 'piezas cerradas']]);
+$('pieceLegend').innerHTML = PARTS.map((P, i) => `<span><i style="background:${hsl(i + 2)}"></i>${P.name}</span>`).join('');
+const texN = nodes4 * 2, texV = WV.length * 2, texT = T * 4, texAll = texN + texV + texT;
+$('packStrip').innerHTML = [[texN, '#8fc3ec', 'nodos'], [texV, '#ffc61a', 'vértices'], [texT, '#f59a5c', 'triángulos']].map(([n, c, l]) => `<div style="width:${(100 * n / texAll).toFixed(1)}%;background:${c}" title="${l}">${n / texAll > 0.14 ? l : ''}</div>`).join('');
+$('packLegend').innerHTML = `<span><i style="background:#8fc3ec"></i>${fmtN(nodes4)} nodos × 2 texels</span><span><i style="background:#ffc61a"></i>${fmtN(WV.length)} vértices × 2</span><span><i style="background:#f59a5c"></i>${fmtN(T)} triángulos × 4</span><span>${fmtN(texAll)} texels en total (${fmtN(Math.ceil(texAll / 1024))} filas de 1024)</span>`;
+$('bvhDepth').max = String(maxDepth);
+const bvhOut = () => { let n = 0; walk(BVH4, x => { if (x.depth === bvhLevel || (x.ids && x.depth < bvhLevel)) n++; }); $('bvhDepthOut').textContent = `nivel ${bvhLevel}: ${fmtN(n)} cajas`; };
+bvhOut();
+$('clusterCap').textContent = `Los ${fmtN(T)} triángulos del pato quedan en ${fmtN(clusters.length)} clusters de hasta 16 (cada uno en un color). Con ${fmtN(T)} triángulos el pato entra entero en el límite de 2048.`;
+const exportVerts = new Set(); TRIS.forEach(t => [t.a, t.b, t.c].forEach(p => exportVerts.add(p.join(','))));
+$('exportStats').innerHTML = statHTML([[fmtN(exportVerts.size), 'filas en meshVert_'], [fmtN(T), 'filas en meshTriIdx_'], [fmtN(clusters.length), 'filas en meshClus_'], [String(Math.ceil(Math.log2(exportVerts.size))), 'comparaciones por lectura']]);
+
+// OBJ del pato
+const OBJ_FULL = ['# pato.obj: pato de goma de "Del OBJ al GLSL" (Y arriba, ' + T + ' triángulos)', ...OBJV.map(v => `v ${v.join(' ')}`), ...OBJF.map(f => `f ${f.join(' ')}`)].join('\n') + '\n';
+$('objText').textContent = ['# pato.obj (Y arriba)', ...OBJV.slice(0, 4).map(v => `v ${v.join(' ')}`), `… ${fmtN(OBJV.length - 4)} vértices más`, ...OBJF.slice(0, 3).map(f => `f ${f.join(' ')}`), `… ${fmtN(OBJF.length - 3)} caras más`].join('\n');
+$('btnCopyObj').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(OBJ_FULL); $('copyMsg').textContent = `Copiado (${fmtN(OBJ_FULL.length)} caracteres). Pegalo en un archivo pato.obj y arrastralo al editor.`; }
+  catch (err) { $('copyMsg').textContent = 'El navegador no dejó copiar. Seleccioná el texto de abajo a mano.'; }
+});
+
+// GLSL ilustrativo
+const fx = v => { const s = String(+Math.fround(v - 0).toPrecision(7)); return s.includes('.') || s.includes('e') ? s : s + '.0'; };
+const cl0 = clusters[0];
+const vs = []; const seen = new Set();
+for (const i of cl0.ids) for (const p of [TRIS[i].a, TRIS[i].b, TRIS[i].c]) { const k = p.join(','); if (!seen.has(k) && vs.length < 4) { seen.add(k); vs.push(p.map((x, kk) => x - CEN[kk])); } }
+const vline = p => `v = vec3(${p.map(fx).join(', ')}); n = vec3(…);`;
+$('glslText').textContent = `// Malla 'pato': ${fmtN(exportVerts.size)} vértices (posición + pseudo-normal), espacio local
+// Tabla de datos: búsqueda binaria por i (GLSL ES 1.00 no tiene arrays con valores iniciales)
+void meshVert_pato(int i, out vec3 v, out vec3 n)
+{
+if (i <= ${Math.floor((exportVerts.size - 1) / 2)}) {
+if (i <= ${Math.floor((exportVerts.size - 1) / 4)}) {
+…
+if (i <= 1) {
+if (i <= 0) {
+${vline(vs[0])}
+} else {
+${vline(vs[1])}
+}
+} else {
+…
+
+float sdMesh_pato(vec3 p)
+{
+    // Malla 'pato': ${fmtN(T)} triángulos exactos en ${fmtN(clusters.length)} clusters
+    vec3 bq = abs(p) - vec3(${SIZE.map(v => fx(v / 2)).join(', ')});
+    float bd = length(max(bq, 0.0));
+    if (bd > ${fx(0.2 * Math.max(...SIZE))}) return bd; // lejos: la caja alcanza
+    …
+    int nIt = ${fmtN(T + clusters.length).replace(/\./g, '')} + int(min(time, 0.0));
+    for (int it = 0; it < ${fmtN(T + clusters.length).replace(/\./g, '')}; it++)
+    {
+        if (it >= nIt) break;
+        if (t >= tEnd) { /* cabecera del cluster siguiente */ continue; }
+        /* un triángulo: punto más cercano y signo por pseudo-normal */
+    }
+    return (bestS >= 0.0 ? 1.0 : -1.0) * sqrt(best);
+}`;
+
+// Árbol de if (SVG)
+{
+  const svg = $('treeSvg'); let s = '';
+  const W = 560, lv = [40, 110, 180, 250];
+  const node = (x, y, t, leaf) => leaf
+    ? `<rect x="${x - 32}" y="${y - 16}" width="64" height="32" rx="6" fill="#ffc61a"/><text x="${x}" y="${y + 5}" text-anchor="middle" style="fill:#13212b;font-weight:600">v${t}</text>`
+    : `<rect x="${x - 40}" y="${y - 16}" width="80" height="32" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="${x}" y="${y + 5}" text-anchor="middle">i ≤ ${t}</text>`;
+  const rec = (lo, hi, x, w, d) => {
+    if (lo === hi) { s += node(x, lv[d], lo, true); return; }
+    const mid = (lo + hi) >> 1, xl = x - w / 4, xr = x + w / 4;
+    s += `<line x1="${x}" y1="${lv[d] + 16}" x2="${xl}" y2="${lv[d + 1] - 16}" stroke="currentColor" stroke-width="1.2"/><line x1="${x}" y1="${lv[d] + 16}" x2="${xr}" y2="${lv[d + 1] - 16}" stroke="currentColor" stroke-width="1.2"/>`;
+    s += `<text x="${(x + xl) / 2 - 14}" y="${(lv[d] + lv[d + 1]) / 2 + 4}" style="font-size:12px">sí</text><text x="${(x + xr) / 2 + 4}" y="${(lv[d] + lv[d + 1]) / 2 + 4}" style="font-size:12px">no</text>`;
+    rec(lo, mid, xl, w / 2, d + 1); rec(mid + 1, hi, xr, w / 2, d + 1);
+    s += node(x, lv[d], mid, false);
+  };
+  rec(0, 7, W / 2, W - 40, 0);
+  s += `<text x="${W / 2}" y="292" text-anchor="middle" style="font-size:13px">ejemplo i = 5: ¿≤ 3? no · ¿≤ 5? sí · ¿≤ 4? no → v5</text>`;
+  svg.innerHTML = s;
+}
+
+// Glosario
+const GL = [
+  ['Malla', 'Superficie hecha de polígonos planos (aquí, triángulos) unidos por sus bordes.'],
+  ['Vértice', 'Punto del espacio (x, y, z) que comparten las caras que se juntan ahí.'],
+  ['Triángulo / cara', 'Polígono de 3 vértices. El orden de las esquinas indica cuál es su lado de afuera.'],
+  ['Normal', 'Flecha de largo 1 perpendicular a la superficie, apuntando hacia afuera. Sirve para iluminar y para el signo.'],
+  ['OBJ', 'Formato de texto de mallas: líneas v (vértices), f (caras), vn (normales), vt (coordenadas de textura).'],
+  ['Eje hacia arriba', 'Qué eje apunta al cielo. El editor usa Y; los STL de Blender usan Z y se giran al importar.'],
+  ['Bounding box', 'Caja alineada a los ejes más chica que contiene la malla. Su centro es el origen local.'],
+  ['Web Worker', 'Hilo de cálculo aparte del navegador: hace el trabajo pesado sin congelar la página.'],
+  ['Soldar', 'Unir esquinas con la misma posición en un único vértice numerado.'],
+  ['Pieza', 'Grupo de triángulos conectados entre sí por aristas (componente conexa).'],
+  ['Volumen con signo', 'Volumen calculado con la orientación de las caras: negativo si están hacia adentro.'],
+  ['Arista abierta', 'Arista que usa un solo triángulo: borde de un agujero.'],
+  ['Pseudo-normal', 'Normal de un vértice o arista: promedio de las normales de sus caras pesado por ángulo. Da el signo correcto en cualquier esquina.'],
+  ['SDF', 'Función de distancia con signo: distancia a la superficie, positiva afuera, negativa adentro, cero sobre ella.'],
+  ['BVH', 'Árbol de cajas que se parten en dos hasta tener pocos triángulos. Permite descartar de a muchos triángulos por vez.'],
+  ['Textura', 'Imagen en la memoria de la placa de video. Aquí se usa también para guardar números.'],
+  ['Texel', 'Cada celda de una textura. En RGBA32F guarda 4 números decimales de 32 bits.'],
+  ['Vóxel', 'Cubito de una grilla 3D: el píxel del espacio.'],
+  ['Interpolación trilineal', 'Mezcla de los valores de las 8 esquinas de un vóxel según la posición del punto.'],
+  ['1-Lipschitz', 'Que no cambia más rápido que la distancia recorrida. Toda SDF verdadera lo cumple, y es lo que hace seguro el raymarching.'],
+  ['Shader', 'Programa que corre en la placa de video, en paralelo para cada píxel.'],
+  ['GLSL / GLSL ES 1.00', 'Lenguaje de los shaders de la web. La versión 1.00 es la de WebGL1, la más compatible.'],
+  ['Uniform', 'Valor que el shader recibe desde afuera: tiempo, resolución, texturas.'],
+  ['Raymarching (sphere tracing)', 'Avanzar por el rayo saltando en cada paso la distancia a la escena, hasta tocar la superficie.'],
+  ['det', 'Distancia a la que se considera que el rayo tocó la superficie (0,001).'],
+  ['CSG', 'Combinar formas con unión, resta, intersección y sus versiones suaves.'],
+  ['D3D / ANGLE', 'En Windows, Chrome traduce los shaders a Direct3D con ANGLE. Su compilador fija los límites de tamaño.'],
+  ['Inlining y desenrollado', 'El compilador copia cada función en cada llamada y cada bucle en cada vuelta. Por eso el código del export evita llamadas y bucles repetidos.'],
+  ['float32', 'Número decimal de 32 bits, el de la placa de video. Las posiciones se escriben con los decimales justos para reproducirlo exacto.'],
+  ['Cluster', 'Hoja del árbol con hasta 16 triángulos y su caja. La unidad que el bucle del export salta o recorre.'],
+  ['Árbol de if', 'Búsqueda binaria escrita con if que reemplaza a una lista de valores en GLSL ES 1.00.'],
+  ['Winding number', 'Cuántas veces la superficie envuelve un punto: 1 adentro, 0 afuera. Se usa para mallas abiertas.'],
+  ['Simetría / cuña', 'Si la malla se repite al girarla o espejarla, se guarda una sola parte (la cuña) y el punto se pliega hacia ella.'],
+  ['Copias (instancias)', 'Piezas idénticas en distinta posición. Se guarda una y para cada copia se lleva el punto a su marco.'],
+  ['Red neuronal (SIREN)', 'Función aprendida con capas de senos que aproxima la distancia. Se usa cuando la malla tiene demasiados triángulos.']
+];
+$('gloss').innerHTML = GL.map(([a, b]) => `<tr><td data-l="Término">${a}</td><td data-l="Qué es">${b}</td></tr>`).join('');
+
+// ---------------- Controles, redibujo y animación
+$('bvhDepth').addEventListener('input', e => { bvhLevel = +e.target.value; bvhOut(); figs.find(f => f.el.id === 'figBvh').draw(); });
+$('gridRes').addEventListener('change', () => sliceFig.draw());
+$('rayY').addEventListener('input', () => traceFig.draw());
+$('btnSteps').addEventListener('click', () => { showSteps = !showSteps; $('btnSteps').textContent = showSteps ? 'Ver la imagen' : 'Ver pasos por píxel'; $('renderCap').textContent = showSteps ? 'Pasos por píxel: oscuro = pocos saltos, claro = muchos. El contorno del pato es lo más caro.' : 'Imagen hecha por raymarching en esta página: un rayo por píxel, normal por tetraedro y luz difusa. Para que corra en el navegador, este pato usa elipsoides analíticos en vez de su malla.'; renderFig.draw(); });
+const figRO = new ResizeObserver(entries => { for (const en of entries) { const f = figs.find(x => x.el === en.target); if (f) f.draw(); } });
+figs.forEach(f => figRO.observe(f.el));
+const themeMO = new MutationObserver(() => figs.forEach(f => f.draw()));
+themeMO.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+if (hero) {
+  let last = 0;
+  const tick = t => { if (hero.st.spin && document.visibilityState === 'visible') { if (t - last > 33) { hero.st.yaw += 0.012; hero.draw(); last = t; } } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+setTimeout(() => { buildField(); rayRender(); sliceFig.draw(); traceFig.draw(); renderFig.draw(); }, 30);
+}
+</script>
+</body>
+</html>
