@@ -48,7 +48,7 @@ window.ShaderGenerator = (function () {
     const prim = node.type === 'mesh' ? meshPrimitive(node, meshInfos[node.meshId], meshMode, wrapped ? `sdMesh_${node.meshId}_${n}` : null) : (PRIMITIVES[node.type] || PRIMITIVES.sphere);
     const lines = [];
 
-    lines.push(`    // --- [SDF #${n}: ${node.name} (${prim.iqName})] ---`);
+    lines.push(`    // --- [SDF #${n}: ${String(node.name).replace(/[\r\n]+/g, ' ')} (${prim.iqName})] ---`);
     lines.push(`    vec3 ${pVar} = p;`);
 
     // 1. Translation (Position - note: subtracting position moves the shape to +position in world space)

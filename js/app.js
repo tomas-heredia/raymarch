@@ -1174,7 +1174,7 @@ window.SDFApp = (function () {
     const btnAdd = document.createElement('button');
     btnAdd.className = 'btn btn-primary';
     btnAdd.style.flex = '1';
-    btnAdd.innerHTML = '+ Agregar Geometría IQ (38)';
+    btnAdd.textContent = `+ Agregar Geometría IQ (${Object.keys(PRIMITIVES).length})`;
     btnAdd.addEventListener('click', () => switchLeftTab('catalog'));
 
     const btnClear = document.createElement('button');
@@ -1222,9 +1222,9 @@ window.SDFApp = (function () {
 
       item.innerHTML = `
         <div class="node-info">
-          <div class="node-swatch" style="background: ${node.colorConfig?.color1 || '#ff3366'}"></div>
+          <div class="node-swatch" style="background: ${escapeHtml(node.colorConfig?.color1 || '#ff3366')}"></div>
           <div class="node-text">
-            <div class="node-name">${idx + 1}. ${node.name}</div>
+            <div class="node-name">${idx + 1}. ${escapeHtml(node.name)}</div>
             <div class="node-badges">
               ${opBadge}
               ${node.type === 'mesh'
