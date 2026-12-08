@@ -1,6 +1,9 @@
 // ============================================================================
 // Prueba (Node, sin dependencias) de la distancia exacta por BVH + pseudo-normales.
-//   node tools/test-exact-sdf.js [samples/archivo.obj ...]
+//   node tools/test-exact-sdf.js [--rapido] [samples/archivo.obj ...]
+// --rapido (~10 s en vez de ~65 s): saltea la prueba de la textura ancha, que arma 3 veces los datos de
+// 96 copias del blob (490 k triángulos) y se lleva casi todo el tiempo. Para ir probando mientras se
+// trabaja; antes de un commit que toque mesh-exact-data.js, el modo completo.
 // Compara contra la verdad por fuerza bruta: distancia a TODOS los triángulos y
 // signo por winding number. El recorrido en JS (exactSdf) replica el GLSL de
 // shader-generator.js línea por línea: si este test pasa, el algoritmo es correcto.
@@ -267,7 +270,8 @@ function testFile(file, samples = 3000, flip = false) {
   return signErr === 0 && maxErr / size < 1e-5 && moduleDiff < 1e-9 * size && cSignErr === 0 && cMaxErr / size < 1e-5 && lipWorst <= 1 + 1e-4;
 }
 
-const files = process.argv.slice(2);
+const RAPIDO = process.argv.includes('--rapido');
+const files = process.argv.slice(2).filter(a => a !== '--rapido');
 const list = files.length ? files : ['samples/chef_hat.obj', 'samples/blob-organic.obj', 'samples/torus-lowpoly.obj', 'samples/l-shape.obj', 'samples/piezas-cruzadas.obj'];
 let ok = true;
 for (const f of list) ok = testFile(path.resolve(f)) && ok;
@@ -540,7 +544,10 @@ function testWavyLid(file) {
 if (!files.length) {
   ok = testHoles(path.resolve('samples/caja-abierta.obj')) && ok;
   ok = testWavyLid(path.resolve('samples/tapa-torcida.obj')) && ok;
-  ok = testWideTexture(path.resolve('samples/blob-organic.obj')) && ok;
+  // No se puede achicar: el ancho arranca en min(1024, máximo) y no pasa el máximo, así que solo crece
+  // con un máximo > 1024 y más de 2 M texels
+  if (RAPIDO) console.log('blob-organic.obj textura ancha: salteada (--rapido)');
+  else ok = testWideTexture(path.resolve('samples/blob-organic.obj')) && ok;
   ok = testSymmetry(path.resolve('samples/torus-lowpoly.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/l-shape.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/chef_hat.obj'), false) && ok;

@@ -2,6 +2,9 @@
 // Prueba "golden" (Node, sin dependencias) de los shaders que genera shader-generator.js.
 //   node tools/test-golden-shaders.js            compara contra tools/golden/
 //   node tools/test-golden-shaders.js --update   reescribe tools/golden/ (después de un cambio buscado)
+//   node tools/test-golden-shaders.js --dump     además escribe TODOS los casos (también los de más de
+//                                                100 KB) en tools/golden-dump/ con un index.json, para
+//                                                compilarlos en el navegador (tools/golden-compile.html)
 // Cubre los presets (editor, editor con cámara en uniforms y "GLSL completo"), una escena con todas
 // las primitivas del catálogo y mallas de samples/ en cada representación: vista exacta (con y sin
 // sombreado suave), grilla, clusters (cerrada), winding number (abierta) y simetría.
@@ -17,6 +20,7 @@ const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const GOLDEN = path.join(__dirname, 'golden');
 const UPDATE = process.argv.includes('--update');
+const DUMP = process.argv.includes('--dump');
 const BIG = 100 * 1024;
 
 // ---------- cargar los scripts del navegador ----------
@@ -178,6 +182,19 @@ for (const file of ['l-shape.obj', 'torus-lowpoly.obj', 'piezas-cruzadas.obj', '
 // Malla quitada y malla horneándose
 cases.push(['mesh-faltante', generateMasterShader(meshScene('quitada'), { meshes: {} })]);
 cases.push(['mesh-horneando', generateMasterShader(meshScene('horneando'), { meshes: { horneando: { name: 'h', status: 'baking', halfSize: { x: 1, y: 1, z: 1 } } } })]);
+
+// ---------- volcar todos los casos (tools/golden-dump/, no va al repo) ----------
+if (DUMP) {
+  const dir = path.join(__dirname, 'golden-dump');
+  if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f));
+  else fs.mkdirSync(dir);
+  const index = cases.map(([name, code]) => {
+    fs.writeFileSync(path.join(dir, name + '.glsl'), code);
+    return { name, bytes: code.length, shadertoy: /-shadertoy$/.test(name) };
+  });
+  fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(index, null, 1));
+  console.log(`Volcados ${cases.length} casos en tools/golden-dump/`);
+}
 
 // ---------- comparar / actualizar ----------
 if (!fs.existsSync(GOLDEN)) fs.mkdirSync(GOLDEN);
