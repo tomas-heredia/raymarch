@@ -14,6 +14,7 @@ window.SDFGLSL = (function () {
   // Archivos que lee el arranque, relativos a glsl/
   const FILES = [
     'helpers.glsl',
+    'mesh-helpers.glsl',
     'primitives/basic.glsl',
     'primitives/cylinders.glsl',
     'primitives/torus-spheres.glsl',
