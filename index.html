@@ -162,30 +162,9 @@
 
   </main>
 
-  <!-- SCRIPTS MODULARES DEL ENGINE -->
-  <script src="js/sdf-library.js"></script>
-  <script src="js/primitives/basic.js"></script>
-  <script src="js/primitives/cylinders.js"></script>
-  <script src="js/primitives/torus-spheres.js"></script>
-  <script src="js/primitives/polyhedra.js"></script>
-  <script src="js/shader-mesh.js"></script>
-  <script src="js/shader-generator.js"></script>
-  <script src="js/live-params.js"></script>
-  <script src="js/sdf-runtime.js"></script>
-  <script src="js/renderer.js"></script>
-  <script src="js/exporter.js"></script>
-  <script src="js/mesh-store.js"></script>
-  <script src="js/sdf-baker.js"></script>
-  <script src="js/ui-rows.js"></script>
-  <script src="js/project-file.js"></script>
-  <script src="js/full-glsl-export.js"></script>
-  <script src="js/app-core.js"></script>
-  <script src="js/app-history.js"></script>
-  <script src="js/app-meshes.js"></script>
-  <script src="js/app-mesh-inspector.js"></script>
-  <script src="js/app-inspector.js"></script>
-  <script src="js/app-panels.js"></script>
-  <script src="js/app-viewport.js"></script>
-  <script src="js/app.js"></script>
+  <!-- SCRIPTS DEL ENGINE: js/main.js lee los .glsl y carga el resto en orden (lista en main.js).
+       Necesita un servidor local: desde file:// muestra cómo abrirlo. -->
+  <script src="js/glsl-sources.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
