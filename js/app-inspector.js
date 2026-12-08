@@ -6,7 +6,7 @@
 (function () {
   const App = window.SDFAppCore;
   const S = App.state;
-  const { PRIMITIVES, fmt } = window.SDFLibrary;
+  const { PRIMITIVES } = window.SDFLibrary;
   const MeshStore = window.SDFMeshStore;
   const { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } = window.SDFUI;
 

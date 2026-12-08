@@ -1,20 +1,15 @@
 // ============================================================================
 // IQ-SDF SUPREME ENGINE — Main 3D Editor Application Controller
+// Estado de la escena, arranque, recompilación del shader y avisos. El resto de la
+// interfaz está en los app-*.js (ver app-core.js).
 // ============================================================================
 
 window.SDFApp = (function () {
   const App = window.SDFAppCore; // estado y funciones compartidas con los app-*.js
-  const S = App.state;
-  const { CATEGORIES, PRIMITIVES, createNode, fmt } = window.SDFLibrary;
   const { generateMasterShader, getPresets } = window.ShaderGenerator;
   const Renderer = window.SDFRenderer;
-  const Exporter = window.SDFExporter;
   const MeshStore = window.SDFMeshStore;
-  const ProjectFile = window.SDFProjectFile;
-  const FullGLSL = window.SDFFullGLSL;
   const LiveParams = window.SDFLiveParams;
-  const { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, symmetryForExport } = FullGLSL;
-  const { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } = window.SDFUI;
 
   const presets = getPresets();
   let scene = JSON.parse(JSON.stringify(presets.base_user));
@@ -27,19 +22,8 @@ window.SDFApp = (function () {
   let renderCode = '';          // lo que compila el editor (cámara en uniforms)
   let liveTemplate = null;      // plantilla con los números del slider en uniforms (live-params.js)
   let liveBase = null;          // escena del cambio anterior, para ver qué números cambiaron
-  let cameraIdleTimer = null;
   let leftTab = 'hierarchy'; // 'hierarchy' | 'catalog' | 'globals'
-
-  // Viewport camera interaction state
-  let isCameraDragging = false;
-  let cameraDragMode = 'orbit'; // 'orbit' | 'pan'
-  let lastMouse = { x: 0, y: 0 };
-  let orbitTarget = { x: 0, y: 0, z: 0 };
-
-  // Gizmo dragging state
-  let gizmoDragAxis = null;
-  let gizmoDragStartMouse = { x: 0, y: 0 };
-  let gizmoDragStartNodeState = null;
+  let orbitTarget = { x: 0, y: 0, z: 0 }; // centro de la órbita de la cámara (app-viewport.js)
 
   // Estado compartido con los app-*.js (ver app-core.js): por ahora vive acá y se expone con getters
   App.bindState({
@@ -76,7 +60,7 @@ window.SDFApp = (function () {
 
     App.setupTopbar();
     App.setupLeftTabs();
-    setupViewportInteractions(gizmoCanvas);
+    App.setupViewportInteractions(gizmoCanvas);
     App.setupShaderEditorEvents();
     App.setupMeshImport();
 
@@ -110,27 +94,13 @@ window.SDFApp = (function () {
     requestAnimationFrame(animate);
   }
 
-  // La cámara se movió (órbita, paneo, rueda): el shader del editor la lee de uniforms, así que no se
-  // recompila en cada evento. Mientras dura el movimiento se dibuja a menos resolución si va lento; al
-  // quedarse quieta 250 ms se actualiza el código del panel (cámara como literales) y vuelve la resolución.
-  function cameraMoved() {
-    if (leftTab === 'globals') App.renderLeftPanel();
-    if (manualEditMode) return; // en edición manual la cámara está escrita en el código del usuario
-    Renderer.setInteractive(true);
-    clearTimeout(cameraIdleTimer);
-    cameraIdleTimer = setTimeout(() => {
-      Renderer.setInteractive(false);
-      recompileSceneShader();
-    }, 250);
-  }
-
   function recompileSceneShader( updateTextarea = true ) {
     App.noteSceneChanged(); // foto para deshacer (app-history.js)
     let res;
     if (!manualEditMode) {
       const meshes = App.getMeshShaderInfos();
       currentShaderCode = generateMasterShader(scene, { meshes });
-      // El editor compila la versión con la cámara en uniforms: moverla no recompila (ver cameraMoved)
+      // El editor compila la versión con la cámara en uniforms: moverla no recompila (ver App.cameraMoved)
       renderCode = generateMasterShader(scene, { meshes, cameraUniforms: true });
       if (updateTextarea) {
         const area = document.getElementById('shaderCodeArea');
@@ -225,160 +195,6 @@ window.SDFApp = (function () {
     el.className = `viewport-toast visible ${kind}`;
     clearTimeout(toastTimer);
     if (ms > 0) toastTimer = setTimeout(() => el.classList.remove('visible'), ms);
-  }
-
-  function setupViewportInteractions(canvas) {
-    canvas.addEventListener('contextmenu', e => e.preventDefault());
-
-    canvas.addEventListener('mousedown', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-
-      // 1. Check if clicking on a 3D Gizmo Axis
-      const hitAxis = Renderer.hitTestGizmo(mx, my);
-      const selNode = getSelectedNode();
-      if (e.button === 0 && hitAxis && selNode) {
-        gizmoDragAxis = hitAxis;
-        Renderer.setActiveDragAxis(hitAxis);
-        gizmoDragStartMouse = { x: mx, y: my };
-        gizmoDragStartNodeState = JSON.parse(JSON.stringify({
-          position: selNode.position,
-          rot: selNode.rot,
-          scale: selNode.scale
-        }));
-        return;
-      }
-
-      // 2. Otherwise start Camera Orbit (Left button) or Pan (Right/Middle or Shift+Left)
-      isCameraDragging = true;
-      cameraDragMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
-      lastMouse = { x: e.clientX, y: e.clientY };
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-
-      // Gizmo dragging
-      if (gizmoDragAxis) {
-        const selNode = getSelectedNode();
-        if (!selNode || !gizmoDragStartNodeState) return;
-
-        const handles = Renderer.getScreenHandles();
-        const h = handles[gizmoDragAxis];
-        const dx = mx - gizmoDragStartMouse.x;
-        const dy = my - gizmoDragStartMouse.y;
-
-        let delta = (dx - dy) * 0.02;
-        if (h && h.dir2D && gizmoDragAxis !== 'center') {
-          const len = Math.hypot(h.dir2D.x, h.dir2D.y);
-          if (len > 2) {
-            const ux = h.dir2D.x / len;
-            const uy = h.dir2D.y / len;
-            delta = (dx * ux + dy * uy) * 0.025;
-          }
-        }
-
-        const mode = Renderer.getGizmoMode();
-        if (mode === 'translate') {
-          if (gizmoDragAxis === 'center') {
-            selNode.position.x = Number((gizmoDragStartNodeState.position.x + dx * 0.02).toFixed(2));
-            selNode.position.y = Number((gizmoDragStartNodeState.position.y - dy * 0.02).toFixed(2));
-          } else {
-            selNode.position[gizmoDragAxis] = Number((gizmoDragStartNodeState.position[gizmoDragAxis] + delta).toFixed(2));
-          }
-        } else if (mode === 'rotate') {
-          const ax = gizmoDragAxis === 'center' ? 'y' : gizmoDragAxis;
-          selNode.rot[ax] = Number((gizmoDragStartNodeState.rot[ax] + delta * 0.8).toFixed(2));
-        } else if (mode === 'scale') {
-          selNode.scale = Number(Math.max(0.05, gizmoDragStartNodeState.scale + delta * 0.5).toFixed(2));
-        }
-
-        App.renderInspector();
-        recompileSceneShader();
-        return;
-      }
-
-      // Camera Orbit / Pan dragging
-      if (isCameraDragging) {
-        const dx = e.clientX - lastMouse.x;
-        const dy = e.clientY - lastMouse.y;
-        lastMouse = { x: e.clientX, y: e.clientY };
-
-        const cam = scene.globals.camera;
-        if (cameraDragMode === 'orbit') {
-          const dist = Math.hypot(
-            cam.pos.x - orbitTarget.x,
-            cam.pos.y - orbitTarget.y,
-            cam.pos.z - orbitTarget.z
-          ) || 10.0;
-
-          cam.yaw = Number(((Number(cam.yaw) || 0) - dx * 0.007).toFixed(4));
-          cam.pitch = Number(Math.max(-1.45, Math.min(1.45, (Number(cam.pitch) || 0) + dy * 0.007)).toFixed(4));
-
-          // Compute forward vector from yaw/pitch matching main(void)
-          // In main(void), dir=(0,0,1) rotated by pitch (yz) then yaw (xz):
-          // After pitch on yz: y = -sin(pitch), z = cos(pitch)
-          // After yaw on xz: x = -z*sin(yaw), z = z*cos(yaw)
-          const fx = -Math.cos(cam.pitch) * Math.sin(cam.yaw);
-          const fy = -Math.sin(cam.pitch);
-          const fz = Math.cos(cam.pitch) * Math.cos(cam.yaw);
-
-          cam.pos.x = Number((orbitTarget.x - fx * dist).toFixed(3));
-          cam.pos.y = Number((orbitTarget.y - fy * dist).toFixed(3));
-          cam.pos.z = Number((orbitTarget.z - fz * dist).toFixed(3));
-        } else {
-          // Pan camera & orbitTarget
-          const panSpeed = 0.015;
-          const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
-          const shiftX = -dx * panSpeed * cy;
-          const shiftZ = -dx * panSpeed * sy;
-          const shiftY = dy * panSpeed;
-
-          cam.pos.x = Number((cam.pos.x + shiftX).toFixed(3));
-          cam.pos.y = Number((cam.pos.y + shiftY).toFixed(3));
-          cam.pos.z = Number((cam.pos.z + shiftZ).toFixed(3));
-          orbitTarget.x += shiftX;
-          orbitTarget.y += shiftY;
-          orbitTarget.z += shiftZ;
-        }
-
-        cameraMoved();
-        return;
-      }
-
-      // Hover detection on gizmo
-      if ( mx >= 0 && my >= 0 && mx <= rect.width && my <= rect.height ) {
-        const hit = Renderer.hitTestGizmo(mx, my);
-        Renderer.setHoveredAxis(hit);
-        canvas.style.cursor = hit ? 'pointer' : 'grab';
-      }
-    });
-
-    window.addEventListener('mouseup', () => {
-      if (gizmoDragAxis) {
-        gizmoDragAxis = null;
-        Renderer.setActiveDragAxis(null);
-      }
-      isCameraDragging = false;
-    });
-
-    canvas.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const cam = scene.globals.camera;
-      const fx = -Math.cos(cam.pitch) * Math.sin(cam.yaw);
-      const fy = -Math.sin(cam.pitch);
-      const fz = Math.cos(cam.pitch) * Math.cos(cam.yaw);
-      const step = -e.deltaY * 0.008;
-
-      cam.pos.x = Number((cam.pos.x + fx * step).toFixed(3));
-      cam.pos.y = Number((cam.pos.y + fy * step).toFixed(3));
-      cam.pos.z = Number((cam.pos.z + fz * step).toFixed(3));
-
-      cameraMoved();
-    }, { passive: false });
   }
 
   // Lo que usan los app-*.js
