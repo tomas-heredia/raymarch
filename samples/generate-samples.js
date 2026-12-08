@@ -17,6 +17,8 @@
 //     (REPEAT, segunda textura de otro tamaño): prueba las texturas de la vista exacta.
 //   caja-abierta.obj -> caja con un agujero con isla (arriba) y uno simple (abajo): prueba "Cerrar agujeros".
 //   piezas-cruzadas.obj -> piezas cerradas que se atraviesan: prueba el signo de la unión.
+//   tapa-torcida.obj -> vaso abierto con el borde ondulado: prueba la tapa de "Cerrar agujeros" con
+//     puntos interiores (sin ellos la tapa se ve rayada).
 // Los bounding boxes esperados están en samples/README.md.
 // ============================================================================
 
@@ -462,6 +464,29 @@ console.log(`OK: ${bv.length} vértices, ${it.length} triángulos -> blob-organi
   fs.writeFileSync(out('caja-abierta.obj'), '# Caja con agujeros (arriba con una isla, abajo simple): prueba "Cerrar agujeros"\n' +
     V.map(p => `v ${p.join(' ')}`).join('\n') + '\n' + F.map(f => `f ${f.join(' ')}`).join('\n') + '\n');
   console.log(`OK: caja abierta, ${F.length} triángulos -> caja-abierta.obj`);
+}
+
+// --- Vaso con el borde ondulado (Y arriba): prueba la tapa de "Cerrar agujeros" en un borde torcido ---
+// Cilindro de radio 1 con fondo; el borde de arriba está a la altura 1,5 + 0,15·sin(3θ) (θ desde +X hacia
+// +Z), así que el agujero no es plano. La tapa ideal (membrana tensada sobre ese borde) es
+// y = 1,5 + 0,15·(3x²z − z³): tools/test-exact-sdf.js compara contra eso.
+{
+  const N = 48, RINGS = 6, V = [[0, 0, 0]], F = [];
+  const rim = th => 1.5 + 0.15 * Math.sin(3 * th);
+  const r6 = x => Number(x.toFixed(6)) + 0;
+  for (let k = 0; k <= RINGS; k++) for (let i = 0; i < N; i++) {
+    const th = 2 * Math.PI * i / N;
+    V.push([r6(Math.cos(th)), r6(rim(th) * k / RINGS), r6(Math.sin(th))]);
+  }
+  const at = (k, i) => 2 + k * N + (i % N); // índices de OBJ (1 = centro del fondo)
+  for (let i = 0; i < N; i++) {
+    F.push([1, at(0, i), at(0, i + 1)]); // fondo, normal hacia -Y
+    for (let k = 0; k < RINGS; k++) F.push([at(k, i), at(k + 1, i), at(k + 1, i + 1)], [at(k, i), at(k + 1, i + 1), at(k, i + 1)]);
+  }
+  const NL = '\n';
+  fs.writeFileSync(out('tapa-torcida.obj'), '# Vaso abierto con el borde ondulado (Y arriba): prueba la tapa de "Cerrar agujeros"' + NL +
+    V.map(p => `v ${p.join(' ')}`).join(NL) + NL + F.map(f => `f ${f.join(' ')}`).join(NL) + NL);
+  console.log(`OK: vaso abierto, ${F.length} triángulos -> tapa-torcida.obj`);
 }
 
 // --- Piezas cerradas que se atraviesan (Y arriba): prueba el signo de la unión -------------------
