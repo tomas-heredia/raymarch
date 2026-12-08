@@ -149,7 +149,7 @@ import { fmt } from './sdf-library.js';
     return toLiterals(template.body, values) === literalCode;
   }
 
-  // API del módulo. También queda en window.SDFLiveParams mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     MAX_LIVE,
     changedNumbers,
@@ -161,6 +161,5 @@ import { fmt } from './sdf-library.js';
     setPath,
     toLiterals,
   };
-  window.SDFLiveParams = API;
   export default API;
   export { MAX_LIVE, changedNumbers, buildTemplate, matches, currentValues, samePaths, getPath, setPath, toLiterals };

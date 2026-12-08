@@ -6,6 +6,7 @@
 //   const { createEditorContext } = require('./editor-scripts');
 //   const ctx = createEditorContext({ until: 'js/shader-generator.js', extra: ['js/live-params.js'] });
 //   ctx.window.ShaderGenerator.generateMasterShader(...)
+// ctx.window tiene, con sus nombres de antes, el export default de cada módulo cargado (GLOBAL_OF).
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -25,6 +26,16 @@ function runClassic(file) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: path.join(ROOT, file) });
 }
 
+// Nombre con el que los tests leen cada módulo (eran los window.X de los scripts clásicos)
+const GLOBAL_OF = {
+  'js/sdf-library.js': 'SDFLibrary',
+  'js/shader-mesh.js': 'ShaderMesh',
+  'js/shader-generator.js': 'ShaderGenerator',
+  'js/live-params.js': 'SDFLiveParams',
+  'js/sdf-runtime.js': 'SDFRuntime',
+  'js/exporter.js': 'SDFExporter',
+};
+
 let loaded = null;
 
 // until: el último script a cargar (incluido); extra: scripts sueltos después de ese
@@ -43,8 +54,12 @@ function createEditorContext({ until = 'js/shader-generator.js', extra = [] } = 
   const list = scriptList();
   const end = list.indexOf(until);
   if (end < 0) throw new Error(`${until} no está en js/boot.js`);
-  for (const f of [...list.slice(0, end + 1), ...extra]) require(path.join(ROOT, f));
-  loaded = { key, ctx: { window: globalThis } };
+  const win = { SDFGLSL: S };
+  for (const f of [...list.slice(0, end + 1), ...extra]) {
+    const mod = require(path.join(ROOT, f));
+    if (GLOBAL_OF[f]) win[GLOBAL_OF[f]] = mod.default;
+  }
+  loaded = { key, ctx: { window: win } };
   return loaded.ctx;
 }
 

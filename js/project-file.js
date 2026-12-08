@@ -1,7 +1,7 @@
 // ============================================================================
 // Formato del proyecto (.sdfproj): JSON con los arrays tipados en base64 ({ __typed, b64 }).
 // encode(project) -> texto; decode(texto) -> proyecto, o lanza Error con el motivo (en español).
-// Sin DOM: lo usa app.js (window.SDFProjectFile), que arma el proyecto y lo aplica.
+// Sin DOM: lo usa app-history.js, que arma el proyecto y lo aplica.
 // ============================================================================
 
   const PROJECT_FORMAT = 'iq-sdf-project';
@@ -47,13 +47,12 @@
     return project;
   }
 
-  // API del módulo. También queda en window.SDFProjectFile mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     FORMAT: PROJECT_FORMAT,
     VERSION: PROJECT_VERSION,
     encode,
     decode
   };
-  window.SDFProjectFile = API;
   export default API;
   export { encode, decode };

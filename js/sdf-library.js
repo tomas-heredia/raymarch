@@ -343,7 +343,7 @@
     };
   }
 
-  // API del módulo. También queda en window.SDFLibrary mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     GLSL_HELPERS,
     CATEGORIES,
@@ -357,6 +357,5 @@
     Arg,
     Post
   };
-  window.SDFLibrary = API;
   export default API;
   export { GLSL_HELPERS, CATEGORIES, PRIMITIVES, fmt, createNode, registerHelper, resolveHelpers, registerPrimitive, P, Arg, Post };

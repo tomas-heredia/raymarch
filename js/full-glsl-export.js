@@ -1,7 +1,6 @@
 // ============================================================================
 // Qué lleva el "⬇ GLSL completo" de cada malla (triángulos exactos, simetría, copias, textura reducida
 // o red neuronal) y el armado del shader con sus notas. Sin DOM: app.js lo llama y muestra el resultado.
-// window.SDFFullGLSL; cargar después de shader-generator.js, mesh-store.js y ui-rows.js.
 // ============================================================================
 
 import { generateMasterShader } from './shader-generator.js';
@@ -184,7 +183,7 @@ void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
     return { code, msg, kind, target: shadertoy ? 'shadertoy' : 'webgl1' };
   }
 
-  // API del módulo. También queda en window.SDFFullGLSL mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     FULL_GLSL_MAX_TRIANGLES,
     FULL_GLSL_MAX_CLUSTER_TRIANGLES,
@@ -195,6 +194,5 @@ void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
     symmetryForExport,
     buildFullGLSL
   };
-  window.SDFFullGLSL = API;
   export default API;
   export { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, FULL_GLSL_TARGETS, wrapShadertoy, symmetryForExport, buildFullGLSL };

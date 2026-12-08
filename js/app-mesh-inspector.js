@@ -8,11 +8,16 @@ import App from './app-core.js';
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
 import FullGLSL from './full-glsl-export.js';
+import { LARGE_MESH_TRIANGLES, addMeshNodeToScene, buildBlenderExportGuide, cancelNeuralTraining, frameMesh, measureFullGLSLCompile, removeMesh, sdfBadgeHtml, startNeuralTraining } from './app-meshes.js';
+import { selectMesh } from './app.js';
+import { renderLeftPanel } from './app-panels.js';
+import { renderInspector } from './app-inspector.js';
+import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
 
   const S = App.state;
   const { FULL_GLSL_MAX_TRIANGLES, FULL_GLSL_MAX_CLUSTER_TRIANGLES, SYMMETRY_EXACT_REL, SYMMETRY_COLOR_MAX, symmetryForExport } = FullGLSL;
 
-  function buildMeshListSection() {
+  export function buildMeshListSection() {
     const meshes = MeshStore.list();
     const wrap = document.createElement('div');
     wrap.className = 'mesh-section';
@@ -21,7 +26,7 @@ import FullGLSL from './full-glsl-export.js';
     title.className = 'mesh-section-title';
     title.textContent = `Mallas importadas (${meshes.length})`;
     wrap.appendChild(title);
-    wrap.appendChild(App.buildBlenderExportGuide());
+    wrap.appendChild(buildBlenderExportGuide());
 
     if (meshes.length === 0) {
       const empty = document.createElement('div');
@@ -44,7 +49,7 @@ import FullGLSL from './full-glsl-export.js';
             <div class="node-badges">
               <span class="badge badge-mesh">${mesh.format.toUpperCase()}</span>
               <span class="badge">${formatCount(mesh.triangleCount)} tris</span>
-              ${App.sdfBadgeHtml(mesh)}
+              ${sdfBadgeHtml(mesh)}
             </div>
           </div>
         </div>
@@ -58,14 +63,14 @@ import FullGLSL from './full-glsl-export.js';
         const actBtn = e.target.closest('[data-act]');
         if (actBtn) {
           e.stopPropagation();
-          if (actBtn.dataset.act === 'frame') App.frameMesh(mesh);
-          if (actBtn.dataset.act === 'del') App.removeMesh(mesh.id);
-          if (actBtn.dataset.act === 'add') App.addMeshNodeToScene(mesh);
+          if (actBtn.dataset.act === 'frame') frameMesh(mesh);
+          if (actBtn.dataset.act === 'del') removeMesh(mesh.id);
+          if (actBtn.dataset.act === 'add') addMeshNodeToScene(mesh);
           return;
         }
-        App.selectMesh(mesh.id);
-        App.renderLeftPanel();
-        App.renderInspector();
+        selectMesh(mesh.id);
+        renderLeftPanel();
+        renderInspector();
       });
       list.appendChild(item);
     });
@@ -73,14 +78,14 @@ import FullGLSL from './full-glsl-export.js';
     return wrap;
   }
 
-  function renderMeshInspector(container, mesh) {
+  export function renderMeshInspector(container, mesh) {
     const note = document.createElement('div');
     note.className = 'mesh-note';
     note.textContent = 'Su SDF se genera en segundo plano. Para verla en el render, agregala a la escena como forma (➕): se combina con el resto por CSG.';
     container.appendChild(note);
 
     const warnings = [...mesh.warnings];
-    if (mesh.triangleCount > App.LARGE_MESH_TRIANGLES) {
+    if (mesh.triangleCount > LARGE_MESH_TRIANGLES) {
       warnings.push(`Malla pesada (${formatCount(mesh.triangleCount)} triángulos): convertirla a SDF va a ser lento. Conviene decimarla en Blender.`);
     }
     const warnEls = warnings.map(w => {
@@ -91,7 +96,7 @@ import FullGLSL from './full-glsl-export.js';
     });
 
     container.appendChild(buildSection('1. Malla Importada', [
-      buildTextRow('Nombre', mesh.name, v => { mesh.name = v; App.renderLeftPanel(); }),
+      buildTextRow('Nombre', mesh.name, v => { mesh.name = v; renderLeftPanel(); }),
       buildInfoRow('Formato', `${mesh.format.toUpperCase()} · ${formatBytes(mesh.fileSize)}`),
       buildInfoRow('Piezas', formatCount(mesh.meshCount)),
       buildInfoRow('Triángulos', formatCount(mesh.triangleCount)),
@@ -240,7 +245,7 @@ import FullGLSL from './full-glsl-export.js';
     btnMeasure.disabled = S.measuringCompile;
     btnMeasure.textContent = S.measuringCompile ? '⏱ Compilando…' : '⏱ Medir compilación del GLSL completo';
     btnMeasure.title = `Compila el "⬇ GLSL completo" de la escena (${FullGLSL.FULL_GLSL_TARGETS[S.fullGLSLTarget].label}) como lo hace el destino, y mide cuánto tarda en esta máquina (no descarga nada)`;
-    btnMeasure.addEventListener('click', App.measureFullGLSLCompile);
+    btnMeasure.addEventListener('click', measureFullGLSLCompile);
     sdfRows.push(btnMeasure);
     if (S.lastCompileMeasure) {
       const L = S.lastCompileMeasure;
@@ -261,9 +266,9 @@ import FullGLSL from './full-glsl-export.js';
     const closedMesh = clusterMesh && !clusterMesh.openEdges && !clusterMesh.nonManifoldEdges;
     const exactMax = closedMesh ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
     // Shadertoy: más de 2048 triángulos también va exacta si sus tablas entran en el tope de arrays
-    const arrayCost = closedMesh && S.fullGLSLTarget === 'shadertoy' ? window.ShaderMesh.clusterArrayCost(clusterMesh) : Infinity;
-    nnIntro.textContent = mesh.triangleCount > exactMax && arrayCost <= window.ShaderMesh.ARRAY_BUDGET
-      ? `"⬇ GLSL completo" (Shadertoy) exporta esta malla con sus ${formatCount(mesh.triangleCount)} triángulos exactos: sus tablas ocupan ${formatCount(arrayCost)} de ${formatCount(window.ShaderMesh.ARRAY_BUDGET)} vec4. En GLSL ES 1.00 el máximo es ${formatCount(exactMax)}; más que eso va como red neuronal (aproximada).`
+    const arrayCost = closedMesh && S.fullGLSLTarget === 'shadertoy' ? clusterArrayCost(clusterMesh) : Infinity;
+    nnIntro.textContent = mesh.triangleCount > exactMax && arrayCost <= ARRAY_BUDGET
+      ? `"⬇ GLSL completo" (Shadertoy) exporta esta malla con sus ${formatCount(mesh.triangleCount)} triángulos exactos: sus tablas ocupan ${formatCount(arrayCost)} de ${formatCount(ARRAY_BUDGET)} vec4. En GLSL ES 1.00 el máximo es ${formatCount(exactMax)}; más que eso va como red neuronal (aproximada).`
       : mesh.triangleCount > exactMax
       ? `Para "⬇ GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra exacta (máx. ${formatCount(exactMax)}), pero sí como red neuronal (aproximada).`
       : `"⬇ GLSL completo" exporta esta malla con sus triángulos exactos (entra en el máximo de ${formatCount(exactMax)}). La red solo hace falta para mallas más grandes: es aproximada.`;
@@ -282,7 +287,7 @@ import FullGLSL from './full-glsl-export.js';
       const btnCancel = document.createElement('button');
       btnCancel.className = 'btn';
       btnCancel.textContent = 'Cancelar';
-      btnCancel.addEventListener('click', () => App.cancelNeuralTraining(mesh.id));
+      btnCancel.addEventListener('click', () => cancelNeuralTraining(mesh.id));
       nnRows.push(txt, bar, btnCancel);
     } else {
       if (nn.status === 'ready') {
@@ -313,7 +318,7 @@ import FullGLSL from './full-glsl-export.js';
       const btnTrain = document.createElement('button');
       btnTrain.className = nn.status === 'ready' ? 'btn' : 'btn btn-primary';
       btnTrain.textContent = `${nn.status === 'ready' ? '↻ Reentrenar' : '🧠 Entrenar'} (${q.label.split(' (')[0]}, ~${Math.round(4 + q.iterations * q.width * q.width / 300000)} s)`;
-      btnTrain.addEventListener('click', () => App.startNeuralTraining(mesh.id));
+      btnTrain.addEventListener('click', () => startNeuralTraining(mesh.id));
       nnRows.push(btnTrain);
     }
     container.appendChild(buildSection('5. Red neuronal (GLSL puro)', nnRows));
@@ -322,7 +327,7 @@ import FullGLSL from './full-glsl-export.js';
     const btnAdd = document.createElement('button');
     btnAdd.className = 'btn btn-primary mesh-add-btn';
     btnAdd.textContent = usedBy ? `➕ Agregar otra vez a la escena (ya en ${usedBy})` : '➕ Agregar a la escena como forma';
-    btnAdd.addEventListener('click', () => App.addMeshNodeToScene(mesh));
+    btnAdd.addEventListener('click', () => addMeshNodeToScene(mesh));
     container.appendChild(btnAdd);
 
     const actions = document.createElement('div');
@@ -331,15 +336,14 @@ import FullGLSL from './full-glsl-export.js';
     btnFrame.className = 'btn btn-primary';
     btnFrame.textContent = '🎯 Encuadrar';
     btnFrame.title = 'Mover la cámara para ver todo el bounding box';
-    btnFrame.addEventListener('click', () => App.frameMesh(mesh));
+    btnFrame.addEventListener('click', () => frameMesh(mesh));
     const btnRemove = document.createElement('button');
     btnRemove.className = 'btn';
     btnRemove.textContent = 'Quitar malla';
-    btnRemove.addEventListener('click', () => App.removeMesh(mesh.id));
+    btnRemove.addEventListener('click', () => removeMesh(mesh.id));
     actions.appendChild(btnFrame);
     actions.appendChild(btnRemove);
     container.appendChild(actions);
   }
 
 
-  App.register({ buildMeshListSection, renderMeshInspector });

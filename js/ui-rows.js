@@ -1,6 +1,6 @@
 // ============================================================================
 // Filas del inspector (DOM armado a mano) y formatos de números para la UI. Sin estado: cada fila
-// recibe su valor y un onChange. Lo usan app.js y full-glsl-export.js (window.SDFUI).
+// recibe su valor y un onChange. Lo usan los app-*.js y full-glsl-export.js.
 // ============================================================================
 
   function escapeHtml(s) {
@@ -245,7 +245,7 @@
     return row;
   }
 
-  // API del módulo. También queda en window.SDFUI mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     buildInfoRow,
     buildSection,
@@ -261,6 +261,5 @@
     fmtLen,
     fmtVec
   };
-  window.SDFUI = API;
   export default API;
   export { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec };

@@ -29,8 +29,8 @@ Se corta si una compilación pasa de <code>?stop=</code> ms (40000 por defecto).
 import { bootEditor } from '../js/boot.js';
 import { buildClusteredMesh, buildSymmetricClusterMesh, buildInstancedClusterMesh } from '../js/mesh-exact-data.js';
 await bootEditor({ until: 'js/shader-generator.js' }); // lee los .glsl y carga el generador
-const { createNode } = window.SDFLibrary;
-const { generateMasterShader, getPresets } = window.ShaderGenerator;
+const { createNode } = await import('../js/sdf-library.js');
+const { generateMasterShader, getPresets } = await import('../js/shader-generator.js');
 const qs = new URLSearchParams(location.search);
 const STOP = Number(qs.get('stop')) || 40000;
 

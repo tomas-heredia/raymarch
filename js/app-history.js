@@ -7,6 +7,10 @@ import App from './app-core.js';
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
 import ProjectFile from './project-file.js';
+import { renderLeftPanel, switchLeftTab } from './app-panels.js';
+import { renderInspector } from './app-inspector.js';
+import { recompileSceneShader, selectNode, showToast } from './app.js';
+import { removeMesh } from './app-meshes.js';
 
   const S = App.state;
 
@@ -28,7 +32,7 @@ import ProjectFile from './project-file.js';
     return JSON.stringify(S.scene, function (key, value) { return key === 'camera' && this === g ? undefined : value; });
   }
 
-  function commitHistory() {
+  export function commitHistory() {
     clearTimeout(historyTimer);
     historyTimer = null;
     const s = sceneSnapshot();
@@ -59,21 +63,21 @@ import ProjectFile from './project-file.js';
     if (!S.scene.nodes.some(n => n.id === S.selectedNodeId)) S.selectedNodeId = S.scene.nodes[S.scene.nodes.length - 1]?.id || null;
     restoringHistory = true;
     try {
-      App.renderLeftPanel();
-      App.renderInspector();
-      App.recompileSceneShader();
+      renderLeftPanel();
+      renderInspector();
+      recompileSceneShader();
     } finally {
       restoringHistory = false;
     }
     updateHistoryButtons();
   }
 
-  function undo() {
+  export function undo() {
     if (historyTimer) commitHistory(); // un cambio todavía sin foto: primero se guarda
     if (historyIndex > 0) restoreHistory(historyIndex - 1);
   }
 
-  function redo() {
+  export function redo() {
     if (historyTimer) commitHistory(); // un cambio nuevo descarta lo que se podía rehacer
     if (historyIndex < history.length - 1) restoreHistory(historyIndex + 1);
   }
@@ -85,7 +89,7 @@ import ProjectFile from './project-file.js';
   }
 
   // Lo llama recompileSceneShader en cada cambio (salvo mientras se restaura una foto)
-  function noteSceneChanged() {
+  export function noteSceneChanged() {
     if (restoringHistory) return;
     scheduleHistoryCommit();
     updateHistoryButtons();
@@ -96,7 +100,7 @@ import ProjectFile from './project-file.js';
   // del archivo, sus ajustes y la red neuronal si está entrenada. El SDF no se guarda: se vuelve a
   // hornear al abrir (segundos). Los arrays tipados van en base64 ({ __typed, b64 }).
   // --------------------------------------------------------------------------
-  function saveProject() {
+  export function saveProject() {
     if (historyTimer) commitHistory();
     const project = {
       format: ProjectFile.FORMAT,
@@ -115,7 +119,7 @@ import ProjectFile from './project-file.js';
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     const n = project.meshes.length;
-    App.showToast(`Proyecto guardado (${formatBytes(json.length)}${n ? `, ${n} ${n === 1 ? 'malla' : 'mallas'}` : ''}).`, 'ok');
+    showToast(`Proyecto guardado (${formatBytes(json.length)}${n ? `, ${n} ${n === 1 ? 'malla' : 'mallas'}` : ''}).`, 'ok');
   }
 
   async function openProject(file) {
@@ -123,12 +127,12 @@ import ProjectFile from './project-file.js';
     try {
       project = ProjectFile.decode(await file.text());
     } catch (err) {
-      App.showToast(`No se pudo abrir "${file.name}": ${err.message}.`, 'error', 9000);
+      showToast(`No se pudo abrir "${file.name}": ${err.message}.`, 'error', 9000);
       return;
     }
     // Reemplaza todo: las mallas actuales se quitan y entran las del proyecto (con sus mismos ids,
     // así los nodos de la escena las encuentran). Cada una se vuelve a hornear.
-    MeshStore.list().forEach(m => App.removeMesh(m.id));
+    MeshStore.list().forEach(m => removeMesh(m.id));
     const failed = [];
     for (const entry of project.meshes || []) {
       try {
@@ -141,20 +145,20 @@ import ProjectFile from './project-file.js';
     }
     S.scene = project.scene;
     S.selectedMeshId = null;
-    App.selectNode(S.scene.nodes[S.scene.nodes.length - 1]?.id || null);
+    selectNode(S.scene.nodes[S.scene.nodes.length - 1]?.id || null);
     S.manualEditMode = false;
     const chk = document.getElementById('manualShaderToggle');
     if (chk) chk.checked = false;
-    App.switchLeftTab('hierarchy');
-    App.renderInspector();
-    App.recompileSceneShader();
+    switchLeftTab('hierarchy');
+    renderInspector();
+    recompileSceneShader();
     resetHistory();
     const n = (project.meshes || []).length - failed.length;
-    App.showToast(failed.length ? `Proyecto abierto, pero no se pudieron cargar: ${failed.join(', ')}.`
+    showToast(failed.length ? `Proyecto abierto, pero no se pudieron cargar: ${failed.join(', ')}.`
       : `Proyecto "${file.name}" abierto${n ? ` (${n} ${n === 1 ? 'malla' : 'mallas'}: se están horneando)` : ''}.`, failed.length ? 'warn' : 'ok', 6000);
   }
 
-  function setupHistoryAndProject() {
+  export function setupHistoryAndProject() {
     document.getElementById('btnUndo')?.addEventListener('click', undo);
     document.getElementById('btnRedo')?.addEventListener('click', redo);
     document.getElementById('btnSaveProject')?.addEventListener('click', saveProject);
@@ -167,4 +171,3 @@ import ProjectFile from './project-file.js';
     updateHistoryButtons();
   }
 
-  App.register({ commitHistory, noteSceneChanged, undo, redo, saveProject, setupHistoryAndProject });

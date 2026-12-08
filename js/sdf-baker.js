@@ -87,7 +87,7 @@
     run('train', meshId, { positions, width, hidden, iterations, edgeFraction, closeHoles }, [positions.buffer], callbacks);
   }
 
-  // API del módulo. También queda en window.SDFBaker mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     bake,
     train,
@@ -96,6 +96,5 @@
     isBaking: meshId => jobs.has(`bake:${meshId}`),
     isTraining: meshId => jobs.has(`train:${meshId}`)
   };
-  window.SDFBaker = API;
   export default API;
   export { bake, train };

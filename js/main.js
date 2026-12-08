@@ -14,6 +14,8 @@ function showStartupError(message) {
 
 try {
   await bootEditor();
+  const { init } = await import('./app.js'); // ya cargado: no se descarga de nuevo
+  init();
 } catch (err) {
   console.error('[main] Error al arrancar el editor:', err);
   showStartupError(location.protocol === 'file:'

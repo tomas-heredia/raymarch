@@ -5,6 +5,9 @@
 
 import App from './app-core.js';
 import Renderer from './renderer.js';
+import { renderLeftPanel } from './app-panels.js';
+import { getSelectedNode, recompileSceneShader } from './app.js';
+import { renderInspector } from './app-inspector.js';
 
   const S = App.state;
 
@@ -23,18 +26,18 @@ import Renderer from './renderer.js';
   // La cámara se movió (órbita, paneo, rueda): el shader del editor la lee de uniforms, así que no se
   // recompila en cada evento. Mientras dura el movimiento se dibuja a menos resolución si va lento; al
   // quedarse quieta 250 ms se actualiza el código del panel (cámara como literales) y vuelve la resolución.
-  function cameraMoved() {
-    if (S.leftTab === 'globals') App.renderLeftPanel();
+  export function cameraMoved() {
+    if (S.leftTab === 'globals') renderLeftPanel();
     if (S.manualEditMode) return; // en edición manual la cámara está escrita en el código del usuario
     Renderer.setInteractive(true);
     clearTimeout(cameraIdleTimer);
     cameraIdleTimer = setTimeout(() => {
       Renderer.setInteractive(false);
-      App.recompileSceneShader();
+      recompileSceneShader();
     }, 250);
   }
 
-  function setupViewportInteractions(canvas) {
+  export function setupViewportInteractions(canvas) {
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 
     canvas.addEventListener('mousedown', (e) => {
@@ -44,7 +47,7 @@ import Renderer from './renderer.js';
 
       // 1. Check if clicking on a 3D Gizmo Axis
       const hitAxis = Renderer.hitTestGizmo(mx, my);
-      const selNode = App.getSelectedNode();
+      const selNode = getSelectedNode();
       if (e.button === 0 && hitAxis && selNode) {
         gizmoDragAxis = hitAxis;
         Renderer.setActiveDragAxis(hitAxis);
@@ -70,7 +73,7 @@ import Renderer from './renderer.js';
 
       // Gizmo dragging
       if (gizmoDragAxis) {
-        const selNode = App.getSelectedNode();
+        const selNode = getSelectedNode();
         if (!selNode || !gizmoDragStartNodeState) return;
 
         const handles = Renderer.getScreenHandles();
@@ -103,8 +106,8 @@ import Renderer from './renderer.js';
           selNode.scale = Number(Math.max(0.05, gizmoDragStartNodeState.scale + delta * 0.5).toFixed(2));
         }
 
-        App.renderInspector();
-        App.recompileSceneShader();
+        renderInspector();
+        recompileSceneShader();
         return;
       }
 
@@ -188,4 +191,3 @@ import Renderer from './renderer.js';
     }, { passive: false });
   }
 
-  App.register({ setupViewportInteractions, cameraMoved });
