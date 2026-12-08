@@ -489,8 +489,57 @@ function testHoles(file) {
     `error máx ${err.toExponential(1)}, signos distintos ${signs} (sin cerrar: ${signs0}), clusters ${cerr.toExponential(1)}`);
   return H.filled === 3 && H.left === 0 && E1.openEdges === 0 && E1.nonManifoldEdges === 0 && err < 1e-5 && signs === 0 && signs0 > 0 && cerr < 1e-5 && M.openEdges === 0;
 }
+// tapa-torcida.obj: vaso con el borde a 1,5 + 0,15·sin(3θ). La tapa ideal es la membrana
+// y = 1,5 + 0,15·(3x²z − z³). Se mide la altura y la normal de la tapa en una grilla de puntos
+// (bisección de la distancia en vertical), con los puntos interiores (por defecto) y sin ellos
+// (refineHoles: false, el corte de orejas solo). También: cerrada, signo y pendiente <= 1.
+function testWavyLid(file) {
+  const pos = parseObj(fs.readFileSync(file, 'utf8'));
+  const lid = (x, z) => 1.5 + 0.15 * (3 * x * x * z - z * z * z);
+  const lidN = (x, z) => { const n = [-0.9 * x * z, 1, -0.45 * (x * x - z * z)], l = Math.hypot(...n); return n.map(c => c / l); };
+  const measure = E => {
+    let hMax = 0, aMax = 0, aSum = 0, n = 0;
+    for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
+      const x = i * 0.1, z = j * 0.1;
+      if (Math.hypot(x, z) > 0.85) continue;
+      let lo = 0.9, hi = 2.0;
+      for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (exactSdf(E, [x, m, z]).d < 0) lo = m; else hi = m; }
+      const y = (lo + hi) / 2, e = 1e-3;
+      const g = [0, 1, 2].map(c => { const a = [x, y, z], b = [x, y, z]; a[c] += e; b[c] -= e; return exactSdf(E, a).d - exactSdf(E, b).d; });
+      const gl = Math.hypot(...g), t = lidN(x, z);
+      const ang = Math.acos(Math.min(1, Math.max(-1, (g[0] * t[0] + g[1] * t[1] + g[2] * t[2]) / gl))) * 180 / Math.PI;
+      hMax = Math.max(hMax, Math.abs(y - lid(x, z))); aMax = Math.max(aMax, ang); aSum += ang; n++;
+    }
+    return { hMax, aMax, aMean: aSum / n };
+  };
+  const t0 = Date.now();
+  const E = ctx.buildExactData(pos, undefined, { closeHoles: true });
+  const ms = Date.now() - t0;
+  const E0 = ctx.buildExactData(pos, undefined, { closeHoles: true, refineHoles: false });
+  const m = measure(E), m0 = measure(E0);
+  // Signo lejos de la tapa y pendiente en pares cercanos
+  let signs = 0, slope = 0;
+  for (let i = 0; i < 3000; i++) {
+    const p = [-1.3 + 2.6 * rand(), -0.3 + 2.3 * rand(), -1.3 + 2.6 * rand()];
+    const r = Math.hypot(p[0], p[2]), top = lid(p[0], p[2]);
+    const inside = r < 1 && p[1] > 0 && p[1] < top;
+    const margin = Math.min(Math.abs(r - 1), Math.abs(p[1]), Math.abs(p[1] - top));
+    const d = exactSdf(E, p).d;
+    if (margin > 0.03 && (d < 0) !== inside) signs++;
+    const q = p.map(c => c + (rand() - 0.5) * 0.02);
+    slope = Math.max(slope, Math.abs(d - exactSdf(E, q).d) / Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+  }
+  const H = E.holes;
+  const f = v => v.toFixed(4), g = v => v.toFixed(1);
+  console.log(`${path.basename(file)} tapa torcida: ${H.steiner} puntos interiores en ${H.refined} agujero(s), ${E.triCount} triángulos (sin puntos ${E0.triCount}), ${ms} ms; ` +
+    `altura vs membrana máx ${f(m.hMax)} (sin puntos ${f(m0.hMax)}), normal máx ${g(m.aMax)}° media ${g(m.aMean)}° (sin puntos ${g(m0.aMax)}° / ${g(m0.aMean)}°), ` +
+    `aristas abiertas ${E.openEdges}, no-manifold ${E.nonManifoldEdges}, signos distintos ${signs}, pendiente máx ${slope.toFixed(4)}`);
+  return H.refined === 1 && H.steiner > 0 && E.openEdges === 0 && E.nonManifoldEdges === 0 && signs === 0 && slope < 1.0001 &&
+    m.hMax < 0.015 && m.aMax < 15 && m.aMax < m0.aMax / 2 && m.aMean < m0.aMean / 3 && m.hMax < m0.hMax / 5;
+}
 if (!files.length) {
   ok = testHoles(path.resolve('samples/caja-abierta.obj')) && ok;
+  ok = testWavyLid(path.resolve('samples/tapa-torcida.obj')) && ok;
   ok = testWideTexture(path.resolve('samples/blob-organic.obj')) && ok;
   ok = testSymmetry(path.resolve('samples/torus-lowpoly.obj'), true) && ok;
   ok = testSymmetry(path.resolve('samples/l-shape.obj'), true) && ok;

@@ -51,7 +51,7 @@ const START_GRID = 4; // celdas por eje de la tabla de arranque de buildClustere
  *   { filled, triangles, left }. Los triángulos agregados no tienen textura (capa -1).
  * Para leer los datos desde JS: exactVertTexel(E, j, c) (vértice de una esquina).
  */
-export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = true, cornerNormals = null, cornerColors = null, cornerUVs = null, triLayers = null, maxTextureSize = MESH_DATA_MAX_TEXTURE_SIZE, closeHoles = false } = {}) {
+export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = true, cornerNormals = null, cornerColors = null, cornerUVs = null, triLayers = null, maxTextureSize = MESH_DATA_MAX_TEXTURE_SIZE, closeHoles = false, refineHoles = true } = {}) {
   // 1. Soldar vértices idénticos (los loaders repiten las mismas coordenadas en cada cara)
   const vertIndex = new Map();
   const verts = [];
@@ -91,7 +91,7 @@ export function buildExactData(positions, leafSize = MESH_LEAF_SIZE, { orient = 
     }
   }
   if (tris.length === 0) throw new Error('La malla no tiene triángulos válidos.');
-  const holes = closeHoles ? fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) : null;
+  const holes = closeHoles ? fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT, refineHoles) : null;
   const triCount = tris.length / 3;
 
   // 2b. Orientación: el signo por pseudo-normal supone normales hacia afuera. Se decide POR PIEZA
@@ -447,8 +447,9 @@ function segmentHitsTriangle(a, b, p0, p1, p2) {
 // casi coplanares que caen adentro de uno grande y giran al revés son islas (parches de superficie que
 // sí están): se respetan como agujeros del polígono (puente de Eberly + corte de orejas). Si el corte
 // de orejas falla (bucle muy torcido), abanico desde el centro del bucle.
-// Muta verts / tris / faceN / corner*; devuelve { filled, triangles, left }.
-function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
+// Con refine (por defecto), un bucle que no es plano lleva puntos interiores (refineFill + liftFill).
+// Muta verts / tris / faceN / corner*; devuelve { filled, triangles, left, refined, steiner }.
+function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT, refine = true) {
   const T = tris.length / 3, NV = verts.length / 3;
   const key = (a, b) => a * NV + b;
   const directed = new Map();
@@ -467,7 +468,7 @@ function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
     if (bcol) bcol.set(a, [cornerC[9 * t + 3 * k], cornerC[9 * t + 3 * k + 1], cornerC[9 * t + 3 * k + 2]]);
   }
   directed.clear();
-  if (!next.size) return { filled: 0, triangles: 0, left: 0 };
+  if (!next.size) return { filled: 0, triangles: 0, left: 0, refined: 0, steiner: 0 };
   // Bucles cerrados que no pasan por un vértice con dos bordes (esos quedan abiertos)
   const seen = new Set(), loops = [];
   let left = 0;
@@ -492,7 +493,7 @@ function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
   });
   const order = info.map((_, i) => i).sort((a, b) => info[b].area - info[a].area);
   const used = new Uint8Array(info.length);
-  let filled = 0, added = 0;
+  let filled = 0, added = 0, refined = 0, steiner = 0;
   const emit = (a, b, c) => {
     const pa = P(a), pb = P(b), pc = P(c);
     const n = cross(sub(pb, pa), sub(pc, pa)), len = Math.hypot(n[0], n[1], n[2]);
@@ -533,7 +534,35 @@ function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
     for (const H of holes) poly = bridgeHole(poly, H, pt) || poly;
     // Un triángulo "colgante" del archivo en el borde (dos de sus aristas son borde) queda duplicado al
     // revés por el relleno: esa arista queda no-manifold. Pasa poco (5 de 3 millones en Skeleton_Hand).
-    const tri = earClip(poly, pt);
+    let tri = earClip(poly, pt);
+    // Borde torcido (escaneos): el corte de orejas deja triángulos largos que cruzan el agujero, cada
+    // uno inclinado distinto, y al iluminar se ven rayas. Se agregan puntos adentro (Delaunay
+    // restringido) y se levantan como una membrana tensada sobre el borde. Un agujero plano queda igual.
+    if (tri && refine && dev > 1e-3 * Math.sqrt(O.area)) {
+      const meanCol = bcol ? meanRimColor(O.F, bcol) : null;
+      const fresh = [];
+      const r = refineFill(tri, poly, pt, q => {
+        const id = verts.length / 3;
+        verts.push(0, 0, 0); // la altura se calcula después (liftFill)
+        pts.set(id, q);
+        fresh.push(id);
+        if (bcol) bcol.set(id, meanCol);
+        return id;
+      });
+      if (r) {
+        const lifted = liftFill(r, fresh, pt, id => dot(sub(P(id), O.c), nU), Math.sqrt(O.area));
+        for (const id of fresh) {
+          const [x, y] = pts.get(id), h = lifted.get(id);
+          for (let c = 0; c < 3; c++) verts[3 * id + c] = O.c[c] + x * u[c] + y * v[c] + h * nU[c];
+        }
+        tri = r;
+        steiner += fresh.length;
+        refined++;
+      } else {
+        verts.length -= 3 * fresh.length; // se descartan los puntos (quedan los triángulos del corte de orejas)
+        for (const id of fresh) { pts.delete(id); if (bcol) bcol.delete(id); }
+      }
+    }
     if (tri) for (let k = 0; k < tri.length; k += 3) emit(tri[k], tri[k + 1], tri[k + 2]);
     else {
       // Abanico desde un vértice nuevo en el centro (bucle muy torcido)
@@ -544,7 +573,7 @@ function fillHoles(verts, tris, faceN, cornerN, cornerC, cornerT) {
     }
     filled += 1 + holes.length;
   }
-  return { filled, triangles: added, left };
+  return { filled, triangles: added, left, refined, steiner };
 }
 
 function unit3(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
@@ -636,6 +665,197 @@ function earClip(ids, pt) {
   }
   out.push(ids[prev[cur]], ids[cur], ids[next[cur]]);
   return out;
+}
+
+// Puntos interiores máximos por agujero (la mano escaneada: una tapa de 113 × 75 mm)
+const FILL_MAX_POINTS = 4096;
+
+function meanRimColor(F, bcol) {
+  const m = [0, 0, 0];
+  for (const id of F) { const c = bcol.get(id) || [1, 1, 1]; m[0] += c[0] / F.length; m[1] += c[1] / F.length; m[2] += c[2] / F.length; }
+  return m;
+}
+
+// > 0 si d está adentro del círculo que pasa por a, b, c (antihorario)
+function inCircle(a, b, c, d) {
+  const ax = a[0] - d[0], ay = a[1] - d[1], bx = b[0] - d[0], by = b[1] - d[1], cx = c[0] - d[0], cy = c[1] - d[1];
+  return (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
+}
+
+function segDist2(q, a, b) {
+  const ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ey) / l2)) : 0;
+  const dx = a[0] + t * ex - q[0], dy = a[1] + t * ey - q[1];
+  return dx * dx + dy * dy;
+}
+
+// Agrega puntos interiores a la triangulación del corte de orejas y la vuelve Delaunay restringida:
+// las aristas del polígono (borde y puentes a las islas) quedan fijas; las demás se dan vuelta (Lawson)
+// mientras formen triángulos finos. Puntos en una grilla triangular con el lado medio del borde (más
+// separados si pasarían de FILL_MAX_POINTS) y a más de medio lado del borde. tri: ids de a 3,
+// antihorarios en el plano; pt(id) -> [x, y]; addPoint([x, y]) -> id nuevo. Devuelve los triángulos
+// (ids de a 3) o null si la triangulación no se pudo recorrer (el que llama se queda con tri).
+function refineFill(tri, poly, pt, addPoint) {
+  const SH = 67108864; // 2^26: ids de vértice menores (claves numéricas exactas)
+  const dk = (a, b) => a * SH + b;
+  const uk = (a, b) => a < b ? a * SH + b : b * SH + a;
+  const T = [], E = new Map();
+  const setTri = (i, a, b, c) => {
+    T[i] = [a, b, c];
+    for (const [x, y] of [[a, b], [b, c], [c, a]]) E.set(dk(x, y), i);
+  };
+  const replaceTri = (i, a, b, c) => {
+    const [x, y, z] = T[i];
+    for (const [p, q] of [[x, y], [y, z], [z, x]]) if (E.get(dk(p, q)) === i) E.delete(dk(p, q));
+    setTri(i, a, b, c);
+  };
+  for (let k = 0; k < tri.length; k += 3) {
+    // Una arista dirigida en dos triángulos (vértices repetidos por los puentes): no se refina
+    for (const [x, y] of [[tri[k], tri[k + 1]], [tri[k + 1], tri[k + 2]], [tri[k + 2], tri[k]]]) if (E.has(dk(x, y))) return null;
+    setTri(T.length, tri[k], tri[k + 1], tri[k + 2]);
+  }
+  const fixed = new Set();
+  let perim = 0, nEdges = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    fixed.add(uk(a, b));
+    const l = Math.hypot(pt(a)[0] - pt(b)[0], pt(a)[1] - pt(b)[1]);
+    if (l > 0) { perim += l; nEdges++; }
+  }
+  // Delaunay: se da vuelta la arista u-v (no fija) si el vértice de enfrente cae en el círculo del otro
+  let budget = 64 * T.length + 4 * FILL_MAX_POINTS * 64;
+  const legalize = stack => {
+    while (stack.length) {
+      const [u, v] = stack.pop();
+      if (fixed.has(uk(u, v))) continue;
+      const t1 = E.get(dk(u, v)), t2 = E.get(dk(v, u));
+      if (t1 === undefined || t2 === undefined) continue;
+      const x = T[t1].find(id => id !== u && id !== v), w = T[t2].find(id => id !== u && id !== v);
+      const U = pt(u), Vv = pt(v), X = pt(x), W = pt(w);
+      if (!(inCircle(U, Vv, X, W) > 0) || !(cross2(U, W, X) > 0) || !(cross2(W, Vv, X) > 0)) continue;
+      if (--budget < 0) return false;
+      replaceTri(t1, u, w, x);
+      replaceTri(t2, w, v, x);
+      stack.push([u, w], [w, v], [v, x], [x, u]);
+    }
+    return true;
+  };
+  // Grilla de puntos
+  const outer = poly.map(pt);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, area2 = 0;
+  for (let i = 0; i < outer.length; i++) {
+    const a = outer[i], b = outer[(i + 1) % outer.length];
+    x0 = Math.min(x0, a[0]); x1 = Math.max(x1, a[0]); y0 = Math.min(y0, a[1]); y1 = Math.max(y1, a[1]);
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  let h = nEdges ? perim / nEdges : 0;
+  if (!(h > 0)) return null;
+  const est = Math.abs(area2 / 2) / (0.866 * h * h);
+  if (est > FILL_MAX_POINTS) h *= Math.sqrt(est / FILL_MAX_POINTS);
+  const minD2 = (0.5 * h) ** 2, dy = 0.866 * h;
+  // Celdas para buscar las aristas del borde cerca de cada punto
+  const cell = h, cols = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), rows = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
+  const bins = new Map();
+  for (let i = 0; i < outer.length; i++) {
+    const a = outer[i], b = outer[(i + 1) % outer.length];
+    const cx0 = Math.floor((Math.min(a[0], b[0]) - x0) / cell) - 1, cx1 = Math.floor((Math.max(a[0], b[0]) - x0) / cell) + 1;
+    const cy0 = Math.floor((Math.min(a[1], b[1]) - y0) / cell) - 1, cy1 = Math.floor((Math.max(a[1], b[1]) - y0) / cell) + 1;
+    for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+      const key = cy * (cols + 2) + cx;
+      let list = bins.get(key); if (!list) bins.set(key, list = []); list.push(i);
+    }
+  }
+  const nearRim = q => {
+    const list = bins.get(Math.floor((q[1] - y0) / cell) * (cols + 2) + Math.floor((q[0] - x0) / cell));
+    if (list) for (const i of list) if (segDist2(q, outer[i], outer[(i + 1) % outer.length]) < minD2) return true;
+    return false;
+  };
+  const locate = (q, start) => {
+    let t = start;
+    for (let steps = 0; t !== undefined && steps < T.length + 8; steps++) {
+      const [a, b, c] = T[t], A = pt(a), B = pt(b), C = pt(c);
+      if (cross2(A, B, q) < 0) t = E.get(dk(b, a));
+      else if (cross2(B, C, q) < 0) t = E.get(dk(c, b));
+      else if (cross2(C, A, q) < 0) t = E.get(dk(a, c));
+      else return t;
+    }
+    // La caminata se cortó (borde o vuelta en círculo): búsqueda en todos
+    return T.findIndex(([a, b, c]) => inTri2(q, pt(a), pt(b), pt(c)));
+  };
+  let last = 0;
+  for (let r = 0; r <= rows / 0.866 + 1; r++) {
+    // Corrimiento chico y fijo: que ningún punto caiga justo sobre una diagonal
+    const y = y0 + (r + 0.5) * dy + 0.0071 * h;
+    if (y > y1) break;
+    for (let x = x0 + (r % 2 ? h : h / 2) + 0.0137 * h; x < x1; x += h) {
+      const q = [x, y];
+      if (!pointInPoly(q, outer) || nearRim(q)) continue;
+      const t = locate(q, last);
+      if (t < 0) continue;
+      const [a, b, c] = T[t], A = pt(a), B = pt(b), C = pt(c);
+      // Muy cerca de una arista de la triangulación: daría un triángulo casi sin área
+      const tooClose = (P1, P2) => cross2(P1, P2, q) < 0.05 * h * Math.hypot(P2[0] - P1[0], P2[1] - P1[1]);
+      if (tooClose(A, B) || tooClose(B, C) || tooClose(C, A)) continue;
+      const p = addPoint(q);
+      replaceTri(t, a, b, p);
+      setTri(T.length, b, c, p);
+      setTri(T.length, c, a, p);
+      last = t;
+      if (!legalize([[a, b], [b, c], [c, a]])) return null;
+    }
+  }
+  // Una pasada por todas las aristas: arregla también los triángulos finos lejos de los puntos nuevos
+  const all = [];
+  for (const [a, b, c] of T) all.push([a, b], [b, c], [c, a]);
+  if (!legalize(all)) return null;
+  const out = [];
+  for (const t of T) out.push(t[0], t[1], t[2]);
+  return out;
+}
+
+// Altura (sobre el plano del agujero) de cada punto interior, con el borde fijo: una membrana tensada
+// (función armónica). Laplaciano de cotangentes en el plano: reproduce exacto una tapa plana o inclinada
+// y no se tuerce cerca del borde, donde los vecinos no rodean parejo al punto (el promedio simple de
+// los vecinos se corría hasta un 20 % de la onda del borde). En una triangulación Delaunay los pesos
+// cot α + cot β no son negativos, así que Gauss-Seidel con sobrerrelajación converge. Map id -> altura.
+function liftFill(tri, fresh, pt, rimHeight, scale) {
+  const inner = new Set(fresh), w = new Map(), h = new Map();
+  for (const id of fresh) w.set(id, new Map());
+  const cot = (o, a, b) => { // cotangente del ángulo en o del triángulo (o, a, b)
+    const A = pt(o), B = pt(a), C = pt(b);
+    const ux = B[0] - A[0], uy = B[1] - A[1], vx = C[0] - A[0], vy = C[1] - A[1];
+    return (ux * vx + uy * vy) / Math.max(Math.abs(ux * vy - uy * vx), 1e-30);
+  };
+  const addW = (i, j, c) => { if (inner.has(i)) { const m = w.get(i); m.set(j, (m.get(j) || 0) + c); } };
+  for (let k = 0; k < tri.length; k += 3) {
+    for (let e = 0; e < 3; e++) {
+      const o = tri[k + e], a = tri[k + (e + 1) % 3], b = tri[k + (e + 2) % 3];
+      const c = 0.5 * cot(o, a, b); // el ángulo en o pesa la arista de enfrente, a-b
+      addW(a, b, c);
+      addW(b, a, c);
+    }
+  }
+  const height = id => { let v = h.get(id); if (v === undefined) h.set(id, v = inner.has(id) ? 0 : rimHeight(id)); return v; };
+  let mean = 0, n = 0;
+  for (const id of fresh) for (const j of w.get(id).keys()) if (!inner.has(j)) { mean += height(j); n++; }
+  for (const id of fresh) h.set(id, n ? mean / n : 0);
+  const list = fresh.map(id => {
+    const ws = [...w.get(id)].map(([j, c]) => [j, Math.max(c, 0)]); // por las dudas (casi Delaunay)
+    return [id, ws, ws.reduce((s, x) => s + x[1], 0)];
+  });
+  for (let it = 0; it < 4000; it++) {
+    let change = 0;
+    for (const [id, ws, sum] of list) {
+      if (!(sum > 0)) continue;
+      let s = 0;
+      for (const [j, c] of ws) s += c * height(j);
+      const cur = h.get(id), nv = cur + 1.8 * (s / sum - cur);
+      change = Math.max(change, Math.abs(nv - cur));
+      h.set(id, nv);
+    }
+    if (change < 1e-9 * scale) break;
+  }
+  return h;
 }
 
 /** Texel de la posición del vértice de la esquina c (0..2) del triángulo j (+1 = su pseudo-normal). */
