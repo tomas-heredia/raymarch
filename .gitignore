@@ -1,1 +1,5 @@
 tools/golden/*.actual.glsl
+
+# Archivos grandes o generados que no van al repo
+samples/Skeleton_Hand.obj
+samples/sdf-shader-completo.frag
