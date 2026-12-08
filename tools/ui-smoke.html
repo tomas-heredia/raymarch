@@ -250,6 +250,42 @@
     meshNode.click(); await settle();
     setRange('Escala X', 1.3); await settle();
   });
+  // Quitar e importar mallas entra en deshacer; la malla vuelve de la papelera sin hornear de nuevo.
+  // Estos pasos terminan con las mismas 2 mallas y la misma escena, así las huellas de después no cambian.
+  const MS = () => W.SDFApp.MeshStore.list();
+  await step('Quitar malla y deshacer: vuelve sin hornear', async () => {
+    await sleep(500); // que entre la foto del paso anterior (si no, deshacer se lo llevaría también)
+    const before = normalize(W.SDFApp.getShaderCode());
+    const ids = MS().map(m => m.id);
+    const tex = MS()[1], grid = tex.sdf.data;
+    $$('.mesh-section [data-act="del"]').pop().click(); await settle();
+    assert(MS().length === 1, 'no se quitó la malla');
+    await sleep(500);
+    $('#btnUndo').click(); await settle();
+    assert(MS().map(m => m.id).join() === ids.join(), `no vuelven las mismas mallas en orden: ${MS().map(m => m.name).join(', ')}`);
+    assert(MS()[1].sdf.status === 'ready' && MS()[1].sdf.data === grid, 'la malla se volvió a hornear');
+    assert(normalize(W.SDFApp.getShaderCode()) === before, 'el shader no vuelve igual');
+  });
+  await step('Rehacer quitar y deshacer de nuevo', async () => {
+    const before = normalize(W.SDFApp.getShaderCode());
+    $('#btnRedo').click(); await settle();
+    assert(MS().length === 1, 'rehacer no quitó la malla');
+    $('#btnUndo').click(); await settle();
+    assert(MS().length === 2 && MS().every(m => m.sdf.status === 'ready'), 'no volvió la malla');
+    assert(normalize(W.SDFApp.getShaderCode()) === before, 'el shader no vuelve igual');
+  });
+  await step('Importar l-shape.obj y deshacer el import', async () => {
+    const before = normalize(W.SDFApp.getShaderCode());
+    const m = await importSample('l-shape.obj');
+    await sleep(500);
+    $('#btnUndo').click(); await settle();
+    assert(MS().length === 2 && !MS().some(x => x.id === m.id), 'deshacer no sacó la malla importada');
+    $('#btnRedo').click(); await settle();
+    assert(MS().length === 3 && MS()[2].id === m.id && MS()[2].sdf.status === 'ready', 'rehacer no la volvió a poner lista');
+    $('#btnUndo').click(); await settle();
+    assert(MS().length === 2, 'no quedaron las 2 mallas');
+    assert(normalize(W.SDFApp.getShaderCode()) === before, 'el shader no vuelve igual');
+  });
 
   // ---------- globales ----------
   await step('Globales: ambiente y sRGB', async () => {

@@ -144,12 +144,21 @@
     return mesh;
   }
 
+  // Saca la malla de la lista y la devuelve con su posición ({ mesh, index }), o null. Los datos
+  // siguen en el objeto: deshacer la vuelve a poner con restore (app-meshes.js, papelera).
   function remove(id) {
     const i = meshes.findIndex(m => m.id === id);
-    if (i >= 0) {
-      meshes.splice(i, 1);
-      notify();
-    }
+    if (i < 0) return null;
+    const [mesh] = meshes.splice(i, 1);
+    notify();
+    return { mesh, index: i };
+  }
+
+  // Vuelve a poner una malla quitada con remove, con su mismo id y en su posición (o al final).
+  function restore(mesh, index = meshes.length) {
+    if (meshes.some(m => m.id === mesh.id)) return;
+    meshes.splice(Math.min(Math.max(0, index), meshes.length), 0, mesh);
+    notify();
   }
 
   // Cambiar el eje invalida el SDF (quien escucha onChange debe regenerarlo).
@@ -371,8 +380,9 @@
     SDF_RESOLUTIONS,
     NEURAL_QUALITIES,
     list: () => meshes.slice(),
+    restore,
     onChange: fn => listeners.push(fn),
     computeBBox
   };
   export default API;
-  export { add, serialize, remove, get, setUpAxis, setSdfResolution, setSdf, setNeural, setNeuralQuality, setView, setShading, setSymmetryExport, setInstanceExport, setTextureExport, setCloseHoles, setColorMode, getEditorPositions, getEditorNormals, getLocalPositions, SDF_RESOLUTIONS, NEURAL_QUALITIES, computeBBox };
+  export { add, serialize, remove, restore, get, setUpAxis, setSdfResolution, setSdf, setNeural, setNeuralQuality, setView, setShading, setSymmetryExport, setInstanceExport, setTextureExport, setCloseHoles, setColorMode, getEditorPositions, getEditorNormals, getLocalPositions, SDF_RESOLUTIONS, NEURAL_QUALITIES, computeBBox };

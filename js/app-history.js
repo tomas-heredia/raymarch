@@ -10,7 +10,7 @@ import ProjectFile from './project-file.js';
 import { renderLeftPanel, switchLeftTab } from './app-panels.js';
 import { renderInspector } from './app-inspector.js';
 import { recompileSceneShader, selectNode, showToast } from './app.js';
-import { removeMesh } from './app-meshes.js';
+import { purgeTrash, removeMesh, restoreMesh, trashIndex } from './app-meshes.js';
 
   const S = App.state;
 
@@ -18,7 +18,9 @@ import { removeMesh } from './app-meshes.js';
   // Deshacer / rehacer (Ctrl+Z, Ctrl+Shift+Z o Ctrl+Y). Toda mutación de la escena termina en
   // recompileSceneShader(): ahí se agenda una foto de la escena, que se toma cuando pasan
   // HISTORY_IDLE_MS sin cambios (arrastrar un slider o el gizmo queda como un solo paso). La cámara no
-  // entra (deshacer no la mueve). Las mallas importadas tampoco: viven fuera de la escena (MeshStore).
+  // entra (deshacer no la mueve). De las mallas importadas (MeshStore, fuera de la escena) entra qué
+  // mallas hay: importar o quitar una es un paso. Deshacer un quitar la saca de la papelera de
+  // app-meshes.js sin hornear de nuevo. Sus ajustes (eje, resolución, vista…) no entran.
   // --------------------------------------------------------------------------
   const HISTORY_MAX = 200;
   const HISTORY_IDLE_MS = 400;
@@ -27,20 +29,36 @@ import { removeMesh } from './app-meshes.js';
   let historyTimer = null;
   let restoringHistory = false;
 
+  // Foto: los ids de las mallas en orden (JSON), un salto de línea y la escena en JSON. JSON.stringify
+  // no escribe saltos de línea, así que el primero separa las dos partes.
   function sceneSnapshot() {
     const g = S.scene.globals;
-    return JSON.stringify(S.scene, function (key, value) { return key === 'camera' && this === g ? undefined : value; });
+    const scene = JSON.stringify(S.scene, function (key, value) { return key === 'camera' && this === g ? undefined : value; });
+    return JSON.stringify(MeshStore.list().map(m => m.id)) + '\n' + scene;
+  }
+
+  function parseSnapshot(s) {
+    const nl = s.indexOf('\n');
+    return { meshIds: JSON.parse(s.slice(0, nl)), scene: JSON.parse(s.slice(nl + 1)) };
+  }
+
+  // Las mallas de la papelera que ninguna foto usa ya no se pueden recuperar: se borran
+  function purgeUnusedMeshes() {
+    const keep = new Set(MeshStore.list().map(m => m.id));
+    for (const s of history) for (const id of JSON.parse(s.slice(0, s.indexOf('\n')))) keep.add(id);
+    purgeTrash(keep);
   }
 
   export function commitHistory() {
     clearTimeout(historyTimer);
     historyTimer = null;
     const s = sceneSnapshot();
-    if (history[historyIndex] === s) return;
+    if (history[historyIndex] === s) { updateHistoryButtons(); return; }
     history.splice(historyIndex + 1);
     history.push(s);
     if (history.length > HISTORY_MAX) history.shift();
     historyIndex = history.length - 1;
+    purgeUnusedMeshes();
     updateHistoryButtons();
   }
 
@@ -58,11 +76,13 @@ import { removeMesh } from './app-meshes.js';
   function restoreHistory(index) {
     const camera = S.scene.globals.camera;
     historyIndex = index;
-    S.scene = JSON.parse(history[index]);
+    const snap = parseSnapshot(history[index]);
+    S.scene = snap.scene;
     S.scene.globals.camera = camera;
     if (!S.scene.nodes.some(n => n.id === S.selectedNodeId)) S.selectedNodeId = S.scene.nodes[S.scene.nodes.length - 1]?.id || null;
     restoringHistory = true;
     try {
+      syncMeshes(snap.meshIds);
       renderLeftPanel();
       renderInspector();
       recompileSceneShader();
@@ -70,6 +90,16 @@ import { removeMesh } from './app-meshes.js';
       restoringHistory = false;
     }
     updateHistoryButtons();
+  }
+
+  // Deja en MeshStore las mallas de la foto: quita las que sobran (a la papelera) y vuelve a poner las
+  // que faltan, en el orden que tenían
+  function syncMeshes(ids) {
+    const want = new Set(ids);
+    MeshStore.list().filter(m => !want.has(m.id)).forEach(m => removeMesh(m.id));
+    ids.filter(id => !MeshStore.get(id))
+      .sort((a, b) => trashIndex(a) - trashIndex(b))
+      .forEach(id => restoreMesh(id));
   }
 
   export function undo() {
@@ -133,6 +163,7 @@ import { removeMesh } from './app-meshes.js';
     // Reemplaza todo: las mallas actuales se quitan y entran las del proyecto (con sus mismos ids,
     // así los nodos de la escena las encuentran). Cada una se vuelve a hornear.
     MeshStore.list().forEach(m => removeMesh(m.id));
+    purgeTrash(new Set()); // las del proyecto anterior no se pueden recuperar (el historial se reinicia)
     const failed = [];
     for (const entry of project.meshes || []) {
       try {
