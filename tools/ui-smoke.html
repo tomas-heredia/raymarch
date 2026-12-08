@@ -132,11 +132,11 @@
   async function importSample(file) {
     const blob = await (await fetch('../samples/' + file)).blob();
     const dt = new W.DataTransfer(); dt.items.add(new W.File([blob], file));
-    const before = W.SDFMeshStore.list().length;
+    const before = W.SDFApp.MeshStore.list().length;
     $('.viewport-container').dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-    await waitFor(() => W.SDFMeshStore.list().length > before, 20000, `importar ${file}`);
-    await waitFor(() => W.SDFMeshStore.list().every(m => m.sdf.status === 'ready'), 30000, `hornear ${file}`);
-    return W.SDFMeshStore.list()[W.SDFMeshStore.list().length - 1];
+    await waitFor(() => W.SDFApp.MeshStore.list().length > before, 20000, `importar ${file}`);
+    await waitFor(() => W.SDFApp.MeshStore.list().every(m => m.sdf.status === 'ready'), 30000, `hornear ${file}`);
+    return W.SDFApp.MeshStore.list()[W.SDFApp.MeshStore.list().length - 1];
   }
 
   // Huellas de referencia (si no está el archivo, solo se muestran)
@@ -303,7 +303,7 @@
     // Abrir es asíncrono y las mallas del proyecto tienen los mismos ids que las que ya estaban (que
     // siguen "listas" hasta que se reemplazan): primero esperar la escena del proyecto, después el horneado.
     await waitFor(() => JSON.stringify(W.SDFApp.getScene()) === savedScene, 15000, 'la escena del proyecto');
-    await waitFor(() => W.SDFMeshStore.list().length === 2 && W.SDFMeshStore.list().every(m => m.sdf.status === 'ready'), 30000, 'hornear el proyecto');
+    await waitFor(() => W.SDFApp.MeshStore.list().length === 2 && W.SDFApp.MeshStore.list().every(m => m.sdf.status === 'ready'), 30000, 'hornear el proyecto');
     await settle();
     assert(JSON.stringify(W.SDFApp.getScene()) === savedScene, 'la escena no vuelve igual');
     assert(normalize(W.SDFApp.getShaderCode()) === savedShader, 'el shader no vuelve igual');

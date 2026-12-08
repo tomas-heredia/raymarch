@@ -10,11 +10,17 @@ import App from './app-core.js';
 import Renderer from './renderer.js';
 import Exporter from './exporter.js';
 import MeshStore from './mesh-store.js';
+import { recompileSceneShader, selectNode, showToast } from './app.js';
+import { renderInspector } from './app-inspector.js';
+import { addMeshNodeToScene, exportFullGLSL, setFullGLSLTarget } from './app-meshes.js';
+import { redo, saveProject, undo } from './app-history.js';
+import { buildMeshListSection } from './app-mesh-inspector.js';
+import { getPresets } from './shader-generator.js';
 
   const S = App.state;
-  const presets = window.ShaderGenerator.getPresets();
+  const presets = getPresets();
 
-  function setupTopbar() {
+  export function setupTopbar() {
     // Preset selector
     const presetSelect = document.getElementById('presetSelect');
     if (presetSelect) {
@@ -29,13 +35,13 @@ import MeshStore from './mesh-store.js';
         const key = e.target.value;
         if (presets[key]) {
           S.scene = JSON.parse(JSON.stringify(presets[key]));
-          App.selectNode(S.scene.nodes[S.scene.nodes.length - 1]?.id || null);
+          selectNode(S.scene.nodes[S.scene.nodes.length - 1]?.id || null);
           S.manualEditMode = false;
           const chk = document.getElementById('manualShaderToggle');
           if (chk) chk.checked = false;
           renderLeftPanel();
-          App.renderInspector();
-          App.recompileSceneShader();
+          renderInspector();
+          recompileSceneShader();
         }
       });
     }
@@ -78,7 +84,7 @@ import MeshStore from './mesh-store.js';
       S.scene.globals.camera = { pos: { x: 0.0, y: 0.0, z: -10.0 }, yaw: 0.0, pitch: 0.0, fov: 1.0 };
       S.orbitTarget = { x: 0, y: 0, z: 0 };
       if (S.leftTab === 'globals') renderLeftPanel();
-      App.recompileSceneShader();
+      recompileSceneShader();
     });
 
     // Quick Add Shape button -> switches to catalog tab or adds sphere
@@ -103,13 +109,13 @@ import MeshStore from './mesh-store.js';
 
     // GLSL completo: mallas como triángulos exactos (o red neuronal) dentro del código, sin texturas,
     // en GLSL ES 1.00 o para Shadertoy (GLSL ES 3.00); la elección queda guardada en este navegador
-    document.getElementById('btnExportFullGLSL')?.addEventListener('click', App.exportFullGLSL);
+    document.getElementById('btnExportFullGLSL')?.addEventListener('click', exportFullGLSL);
     const selTarget = document.getElementById('selFullGLSLTarget');
     if (selTarget) {
       selTarget.value = S.fullGLSLTarget;
       selTarget.addEventListener('change', () => {
-        App.setFullGLSLTarget(selTarget.value); // valida y lo recuerda (app-meshes.js)
-        App.renderInspector();
+        setFullGLSLTarget(selTarget.value); // valida y lo recuerda (app-meshes.js)
+        renderInspector();
       });
     }
 
@@ -135,9 +141,9 @@ import MeshStore from './mesh-store.js';
       });
       Exporter.downloadStandaloneHTML(S.currentShaderCode, 'sdf-render-output.html', textures);
       if (missing.length) {
-        App.showToast(`Exportado, pero sin el SDF de: ${missing.join(', ')} (no está listo o se quitó la malla).`, 'warn', 7000);
+        showToast(`Exportado, pero sin el SDF de: ${missing.join(', ')} (no está listo o se quitó la malla).`, 'warn', 7000);
       } else if (textures.length) {
-        App.showToast(`Exportado con ${textures.length} malla(s) embebida(s).`, 'ok');
+        showToast(`Exportado con ${textures.length} malla(s) embebida(s).`, 'ok');
       }
     });
 
@@ -146,9 +152,9 @@ import MeshStore from './mesh-store.js';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
-        if (k === 'z' && !e.shiftKey) { e.preventDefault(); App.undo(); }
-        else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); App.redo(); }
-        else if (k === 's') { e.preventDefault(); App.saveProject(); }
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+        else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+        else if (k === 's') { e.preventDefault(); saveProject(); }
         else if (k === 'o') { e.preventDefault(); document.getElementById('projectFileInput')?.click(); }
         return;
       }
@@ -163,7 +169,7 @@ import MeshStore from './mesh-store.js';
     });
   }
 
-  function setupLeftTabs() {
+  export function setupLeftTabs() {
     document.querySelectorAll('.panel-tab').forEach(tab => {
       tab.addEventListener('click', () => {
         switchLeftTab(tab.dataset.tab);
@@ -171,7 +177,7 @@ import MeshStore from './mesh-store.js';
     });
   }
 
-  function switchLeftTab(tabName) {
+  export function switchLeftTab(tabName) {
     S.leftTab = tabName;
     document.querySelectorAll('.panel-tab').forEach(t => {
       t.classList.toggle('active', t.dataset.tab === tabName);
@@ -179,14 +185,14 @@ import MeshStore from './mesh-store.js';
     renderLeftPanel();
   }
 
-  function setupShaderEditorEvents() {
+  export function setupShaderEditorEvents() {
     const toggle = document.getElementById('manualShaderToggle');
     const area = document.getElementById('shaderCodeArea');
 
     toggle?.addEventListener('change', (e) => {
       S.manualEditMode = e.target.checked;
       if (!S.manualEditMode) {
-        App.recompileSceneShader(true);
+        recompileSceneShader(true);
       }
     });
 
@@ -195,14 +201,14 @@ import MeshStore from './mesh-store.js';
         S.manualEditMode = true;
         if (toggle) toggle.checked = true;
       }
-      App.recompileSceneShader(false);
+      recompileSceneShader(false);
     });
   }
 
   // ==========================================================================
   // Left Panel Rendering (Hierarchy / IQ Primitives Catalog / Global Settings)
   // ==========================================================================
-  function renderLeftPanel() {
+  export function renderLeftPanel() {
     const container = document.getElementById('leftPanelBody');
     if (!container) return;
     container.innerHTML = '';
@@ -235,10 +241,10 @@ import MeshStore from './mesh-store.js';
     btnClear.addEventListener('click', () => {
       const n = createNode('sphere', { name: 'Esfera Base' });
       S.scene.nodes = [n];
-      App.selectNode(n.id);
+      selectNode(n.id);
       renderLeftPanel();
-      App.renderInspector();
-      App.recompileSceneShader();
+      renderInspector();
+      recompileSceneShader();
     });
 
     topActions.appendChild(btnAdd);
@@ -317,7 +323,7 @@ import MeshStore from './mesh-store.js';
             clone.name = node.name + ' (Copia)';
             clone.position.x = Number((Number(clone.position.x) + 1.2).toFixed(2));
             S.scene.nodes.splice(idx + 1, 0, clone);
-            App.selectNode(clone.id);
+            selectNode(clone.id);
           } else if (act === 'del') {
             S.scene.nodes.splice(idx, 1);
             if (S.selectedNodeId === node.id) {
@@ -325,21 +331,21 @@ import MeshStore from './mesh-store.js';
             }
           }
           renderLeftPanel();
-          App.renderInspector();
-          App.recompileSceneShader();
+          renderInspector();
+          recompileSceneShader();
           return;
         }
 
-        App.selectNode(node.id);
+        selectNode(node.id);
         renderLeftPanel();
-        App.renderInspector();
+        renderInspector();
       });
 
       list.appendChild(item);
     });
 
     container.appendChild(list);
-    container.appendChild(App.buildMeshListSection());
+    container.appendChild(buildMeshListSection());
   }
 
   function renderCatalogTab(container) {
@@ -372,7 +378,7 @@ import MeshStore from './mesh-store.js';
           const sdfState = mesh.sdf.status === 'ready' ? '' : mesh.sdf.status === 'error' ? ' · error' : ' · generando…';
           btn.innerHTML = `<span>${escapeHtml(mesh.name)}</span><span class="prim-btn-sub">sdMesh()${sdfState}</span>`;
           btn.title = `${mesh.name} — ${mesh.format.toUpperCase()}, ${formatCount(mesh.triangleCount)} triángulos`;
-          btn.addEventListener('click', () => App.addMeshNodeToScene(mesh));
+          btn.addEventListener('click', () => addMeshNodeToScene(mesh));
           grid.appendChild(btn);
         });
         const btnImport = document.createElement('button');
@@ -417,10 +423,10 @@ import MeshStore from './mesh-store.js';
               colorConfig: { mode: 'solid', color1: randomCol, color2: '#ffffff', blendStyle: 'auto' }
             });
             S.scene.nodes.push(newNode);
-            App.selectNode(newNode.id);
+            selectNode(newNode.id);
             switchLeftTab('hierarchy');
-            App.renderInspector();
-            App.recompileSceneShader();
+            renderInspector();
+            recompileSceneShader();
           });
           grid.appendChild(btn);
         });
@@ -439,59 +445,58 @@ import MeshStore from './mesh-store.js';
 
     // 1. Raymarching Quality Section
     container.appendChild(buildSection('Raymarching & Precisión', [
-      buildSliderRow('Detalle (det)', g.det, 0.0001, 0.02, 0.0001, v => { g.det = v; App.recompileSceneShader(); }),
-      buildSliderRow('Dist. Máx', g.maxdist, 10, 300, 5, v => { g.maxdist = v; App.recompileSceneShader(); }),
-      buildSliderRow('Pasos (maxsteps)', g.maxsteps, 20, 250, 5, v => { g.maxsteps = Math.round(v); App.recompileSceneShader(); }),
-      buildSliderRow('Factor Paso (d*)', g.stepFactor, 0.1, 1.0, 0.05, v => { g.stepFactor = v; App.recompileSceneShader(); })
+      buildSliderRow('Detalle (det)', g.det, 0.0001, 0.02, 0.0001, v => { g.det = v; recompileSceneShader(); }),
+      buildSliderRow('Dist. Máx', g.maxdist, 10, 300, 5, v => { g.maxdist = v; recompileSceneShader(); }),
+      buildSliderRow('Pasos (maxsteps)', g.maxsteps, 20, 250, 5, v => { g.maxsteps = Math.round(v); recompileSceneShader(); }),
+      buildSliderRow('Factor Paso (d*)', g.stepFactor, 0.1, 1.0, 0.05, v => { g.stepFactor = v; recompileSceneShader(); })
     ]));
 
     // 2. Camera Section
     container.appendChild(buildSection('Cámara 3D (from / dir)', [
-      buildVec3Row('Posición (from)', g.camera.pos, 0.2, () => App.recompileSceneShader()),
-      buildSliderRow('Yaw (Giro XZ)', g.camera.yaw, -3.14, 3.14, 0.02, v => { g.camera.yaw = v; App.recompileSceneShader(); }),
-      buildSliderRow('Pitch (Giro YZ)', g.camera.pitch, -1.5, 1.5, 0.02, v => { g.camera.pitch = v; App.recompileSceneShader(); }),
-      buildSliderRow('FOV / Zoom', g.camera.fov, 0.3, 2.5, 0.05, v => { g.camera.fov = v; App.recompileSceneShader(); })
+      buildVec3Row('Posición (from)', g.camera.pos, 0.2, () => recompileSceneShader()),
+      buildSliderRow('Yaw (Giro XZ)', g.camera.yaw, -3.14, 3.14, 0.02, v => { g.camera.yaw = v; recompileSceneShader(); }),
+      buildSliderRow('Pitch (Giro YZ)', g.camera.pitch, -1.5, 1.5, 0.02, v => { g.camera.pitch = v; recompileSceneShader(); }),
+      buildSliderRow('FOV / Zoom', g.camera.fov, 0.3, 2.5, 0.05, v => { g.camera.fov = v; recompileSceneShader(); })
     ]));
 
     // 3. Global Domain Subdivision
     container.appendChild(buildSection('Dominio Maestro Global', [
-      buildCheckboxRow('Rotar Dominio con time', gd.rotateWithTime, v => { gd.rotateWithTime = v; renderLeftPanel(); App.recompileSceneShader(); }),
+      buildCheckboxRow('Rotar Dominio con time', gd.rotateWithTime, v => { gd.rotateWithTime = v; renderLeftPanel(); recompileSceneShader(); }),
       ...(gd.rotateWithTime ? [
-        buildSliderRow('Vel. XZ (time*)', gd.rotSpeedXZ, -2.0, 2.0, 0.05, v => { gd.rotSpeedXZ = v; App.recompileSceneShader(); }),
-        buildSliderRow('Vel. XY (time*)', gd.rotSpeedXY, -2.0, 2.0, 0.05, v => { gd.rotSpeedXY = v; App.recompileSceneShader(); })
+        buildSliderRow('Vel. XZ (time*)', gd.rotSpeedXZ, -2.0, 2.0, 0.05, v => { gd.rotSpeedXZ = v; recompileSceneShader(); }),
+        buildSliderRow('Vel. XY (time*)', gd.rotSpeedXY, -2.0, 2.0, 0.05, v => { gd.rotSpeedXY = v; recompileSceneShader(); })
       ] : []),
-      buildCheckboxRow('Simetría Global X (abs(p.x))', gd.symX, v => { gd.symX = v; App.recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Global Y (abs(p.y))', gd.symY, v => { gd.symY = v; App.recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Global Z (abs(p.z))', gd.symZ, v => { gd.symZ = v; App.recompileSceneShader(); }),
+      buildCheckboxRow('Simetría Global X (abs(p.x))', gd.symX, v => { gd.symX = v; recompileSceneShader(); }),
+      buildCheckboxRow('Simetría Global Y (abs(p.y))', gd.symY, v => { gd.symY = v; recompileSceneShader(); }),
+      buildCheckboxRow('Simetría Global Z (abs(p.z))', gd.symZ, v => { gd.symZ = v; recompileSceneShader(); }),
       buildSelectRow('Repetición Global', gd.repMode, [
         { value: 'none', label: 'Ninguna' },
         { value: 'infinite', label: 'Infinita (mod global)' },
         { value: 'polar', label: 'Polar (opRepPolar XZ)' }
-      ], v => { gd.repMode = v; renderLeftPanel(); App.recompileSceneShader(); }),
+      ], v => { gd.repMode = v; renderLeftPanel(); recompileSceneShader(); }),
       ...(gd.repMode === 'infinite' ? [
-        buildVec3Row('Celda (ms)', gd.ms, 0.5, () => App.recompileSceneShader())
+        buildVec3Row('Celda (ms)', gd.ms, 0.5, () => recompileSceneShader())
       ] : []),
       ...(gd.repMode === 'polar' ? [
-        buildSliderRow('Sectores Polares', gd.polarCount, 2, 24, 1, v => { gd.polarCount = v; App.recompileSceneShader(); })
+        buildSliderRow('Sectores Polares', gd.polarCount, 2, 24, 1, v => { gd.polarCount = v; recompileSceneShader(); })
       ] : [])
     ]));
 
     // 4. Lighting & Background
     container.appendChild(buildSection('Iluminación (shade) y Fondo', [
-      buildVec3Row('Dirección Luz', g.lightDir, 0.1, () => App.recompileSceneShader()),
+      buildVec3Row('Dirección Luz', g.lightDir, 0.1, () => recompileSceneShader()),
       // Blender muestra el color en sRGB; sin esto las sombras salen más duras y oscuras
-      buildCheckboxRow('Salida sRGB (como Blender)', !!g.srgbOutput, v => { g.srgbOutput = v; App.recompileSceneShader(); }),
-      buildSliderRow('Ambiente (amb)', g.ambient, 0.0, 0.6, 0.02, v => { g.ambient = v; App.recompileSceneShader(); }),
-      buildSliderRow('Brillo Especular', g.specIntensity, 0.0, 2.0, 0.05, v => { g.specIntensity = v; App.recompileSceneShader(); }),
-      buildSliderRow('Exponente Spec', g.specPower, 2.0, 128.0, 1.0, v => { g.specPower = v; App.recompileSceneShader(); }),
-      buildColorRow('Color Fondo', g.bgColor, v => { g.bgColor = v; App.recompileSceneShader(); }),
+      buildCheckboxRow('Salida sRGB (como Blender)', !!g.srgbOutput, v => { g.srgbOutput = v; recompileSceneShader(); }),
+      buildSliderRow('Ambiente (amb)', g.ambient, 0.0, 0.6, 0.02, v => { g.ambient = v; recompileSceneShader(); }),
+      buildSliderRow('Brillo Especular', g.specIntensity, 0.0, 2.0, 0.05, v => { g.specIntensity = v; recompileSceneShader(); }),
+      buildSliderRow('Exponente Spec', g.specPower, 2.0, 128.0, 1.0, v => { g.specPower = v; recompileSceneShader(); }),
+      buildColorRow('Color Fondo', g.bgColor, v => { g.bgColor = v; recompileSceneShader(); }),
       buildSelectRow('Estilo Fondo', g.bgStyle, [
         { value: 'solid', label: 'Color Sólido' },
         { value: 'gradient', label: 'Gradiente Estudio' },
         { value: 'scanlines', label: 'Scanlines (mod gl_FragCoord.y)' }
-      ], v => { g.bgStyle = v; App.recompileSceneShader(); })
+      ], v => { g.bgStyle = v; recompileSceneShader(); })
     ]));
   }
 
 
-  App.register({ setupTopbar, setupLeftTabs, switchLeftTab, setupShaderEditorEvents, renderLeftPanel });

@@ -167,12 +167,11 @@ ${shaderCode}
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  // API del módulo. También queda en window.SDFExporter mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     generateStandaloneHTML,
     downloadStandaloneHTML,
     toHalf // expuesto para pruebas
   };
-  window.SDFExporter = API;
   export default API;
   export { generateStandaloneHTML, downloadStandaloneHTML, toHalf };

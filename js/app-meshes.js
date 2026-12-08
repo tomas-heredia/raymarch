@@ -9,11 +9,15 @@ import App from './app-core.js';
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
 import FullGLSL from './full-glsl-export.js';
+import { recompileSceneShader, selectMesh, selectNode, showToast } from './app.js';
+import { renderLeftPanel, switchLeftTab } from './app-panels.js';
+import { renderInspector } from './app-inspector.js';
+import SDFBaker from './sdf-baker.js';
 
   const S = App.state;
   const { FULL_GLSL_MAX_CLUSTER_TRIANGLES } = FullGLSL;
 
-  const LARGE_MESH_TRIANGLES = 500000;
+  export const LARGE_MESH_TRIANGLES = 500000;
   let meshImportModulePromise = null;
   function loadMeshImportModule() {
     if (location.protocol === 'file:') {
@@ -34,17 +38,17 @@ import FullGLSL from './full-glsl-export.js';
 
     let mod;
     try {
-      App.showToast('Cargando loaders de three.js…', 'info', 0);
+      showToast('Cargando loaders de three.js…', 'info', 0);
       mod = await loadMeshImportModule();
     } catch (err) {
-      App.showToast(err.message, 'error', 9000);
+      showToast(err.message, 'error', 9000);
       return;
     }
 
     const imported = [];
     const errors = [];
     for (const file of files) {
-      App.showToast(`Leyendo ${file.name}…`, 'info', 0);
+      showToast(`Leyendo ${file.name}…`, 'info', 0);
       try {
         const mesh = MeshStore.add(await mod.parseMeshFile(file));
         if (mesh.texture) Renderer.uploadMeshTexture(mesh.id, mesh.texture);
@@ -60,23 +64,23 @@ import FullGLSL from './full-glsl-export.js';
     }
 
     if (imported.length) {
-      App.selectMesh(imported[imported.length - 1].id);
-      App.switchLeftTab('hierarchy');
-      App.renderInspector();
+      selectMesh(imported[imported.length - 1].id);
+      switchLeftTab('hierarchy');
+      renderInspector();
     }
 
     if (errors.length) {
-      App.showToast(errors.join('\n'), 'error', 9000);
+      showToast(errors.join('\n'), 'error', 9000);
     } else {
       const m = imported[imported.length - 1];
       const s = m.bbox.size;
       const extra = imported.length > 1 ? ` (+${imported.length - 1} más)` : '';
       const big = imported.some(x => x.triangleCount > LARGE_MESH_TRIANGLES) ? ' · malla muy pesada' : '';
-      App.showToast(`Importada: ${m.name}${extra} — ${formatCount(m.triangleCount)} triángulos · ${fmtLen(s.x)} × ${fmtLen(s.y)} × ${fmtLen(s.z)}${big}`, big ? 'warn' : 'ok');
+      showToast(`Importada: ${m.name}${extra} — ${formatCount(m.triangleCount)} triángulos · ${fmtLen(s.x)} × ${fmtLen(s.y)} × ${fmtLen(s.z)}${big}`, big ? 'warn' : 'ok');
     }
   }
 
-  function setupMeshImport() {
+  export function setupMeshImport() {
     const vp = document.querySelector('.viewport-container');
     const overlay = document.getElementById('dropOverlay');
     const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
@@ -145,13 +149,13 @@ import FullGLSL from './full-glsl-export.js';
     const need = Math.ceil((dist + 2 * radius) / 10) * 10;
     if (!(Number(S.scene.globals.maxdist) >= need)) S.scene.globals.maxdist = need;
 
-    if (S.leftTab === 'globals') App.renderLeftPanel();
-    App.recompileSceneShader();
+    if (S.leftTab === 'globals') renderLeftPanel();
+    recompileSceneShader();
   }
 
   // Encuadra la malla como está en la escena (posición, tamaño y escala del nodo): el nodo seleccionado
   // si es de esta malla, si no el primero activo; sin nodos, el bounding box del archivo.
-  function frameMesh(mesh) {
+  export function frameMesh(mesh) {
     const nodes = S.scene.nodes.filter(n => n.type === 'mesh' && n.meshId === mesh.id);
     const node = nodes.find(n => n.id === S.selectedNodeId) || nodes.find(n => n.enabled !== false) || nodes[0];
     if (!node) { frameBBox(mesh.bbox); return; }
@@ -166,7 +170,7 @@ import FullGLSL from './full-glsl-export.js';
   // --------------------------------------------------------------------------
   // SDF de mallas: worker -> textura 3D -> nodos 'mesh' en la escena
   // --------------------------------------------------------------------------
-  function startSdfBake(meshId) {
+  export function startSdfBake(meshId) {
     const mesh = MeshStore.get(meshId);
     if (!mesh || mesh.sdf.status !== 'idle') return;
     if (location.protocol === 'file:') {
@@ -193,7 +197,7 @@ import FullGLSL from './full-glsl-export.js';
         const exactGpu = Renderer.uploadMeshSdf(meshId, result.data, nx, ny, nz, result.exact) !== false;
         if (!exactGpu) {
           const ex = result.exact;
-          App.showToast(`"${MeshStore.get(meshId).name}": la vista exacta no entra en esta GPU (${formatCount(ex.triCount)} triángulos, textura de ${ex.width} × ${ex.height}, máximo ${Renderer.getMaxTextureSize()}). Se ve la grilla 3D.`, 'error', 12000);
+          showToast(`"${MeshStore.get(meshId).name}": la vista exacta no entra en esta GPU (${formatCount(ex.triCount)} triángulos, textura de ${ex.width} × ${ex.height}, máximo ${Renderer.getMaxTextureSize()}). Se ve la grilla 3D.`, 'error', 12000);
         }
         MeshStore.setSdf(meshId, {
           exactGpu,
@@ -209,7 +213,7 @@ import FullGLSL from './full-glsl-export.js';
         if (!MeshStore.get(meshId)) return;
         Renderer.deleteMeshSdf(meshId);
         MeshStore.setSdf(meshId, { status: 'error', error: message });
-        App.showToast(`SDF de "${MeshStore.get(meshId).name}": ${message}`, 'error', 9000);
+        showToast(`SDF de "${MeshStore.get(meshId).name}": ${message}`, 'error', 9000);
       }
     });
   }
@@ -227,7 +231,7 @@ import FullGLSL from './full-glsl-export.js';
   // --------------------------------------------------------------------------
   // Red neuronal del SDF (para exportar a GLSL puro): worker -> pesos -> GLSL
   // --------------------------------------------------------------------------
-  function startNeuralTraining(meshId) {
+  export function startNeuralTraining(meshId) {
     const mesh = MeshStore.get(meshId);
     if (!mesh) return;
     if (location.protocol === 'file:') {
@@ -248,17 +252,17 @@ import FullGLSL from './full-glsl-export.js';
           status: 'ready', quality, layers: result.layers, scale: result.scale, band: result.band,
           lipschitz: result.lipschitz, metrics: result.metrics, arch: result.arch, ms: result.ms
         });
-        App.showToast(`Red neuronal de "${MeshStore.get(meshId).name}" lista en ${(result.ms / 1000).toFixed(0)} s`, 'ok', 4000);
+        showToast(`Red neuronal de "${MeshStore.get(meshId).name}" lista en ${(result.ms / 1000).toFixed(0)} s`, 'ok', 4000);
       },
       onError: message => {
         if (!MeshStore.get(meshId)) return;
         MeshStore.setNeural(meshId, { status: 'error', error: message });
-        App.showToast(`Red neuronal de "${MeshStore.get(meshId).name}": ${message}`, 'error', 9000);
+        showToast(`Red neuronal de "${MeshStore.get(meshId).name}": ${message}`, 'error', 9000);
       }
     });
   }
 
-  function cancelNeuralTraining(meshId) {
+  export function cancelNeuralTraining(meshId) {
     SDFBaker.cancelTraining(meshId);
     MeshStore.setNeural(meshId, { status: 'idle', progress: 0 });
   }
@@ -272,7 +276,7 @@ import FullGLSL from './full-glsl-export.js';
     });
   }
 
-  function removeMesh(meshId) {
+  export function removeMesh(meshId) {
     SDFBaker.cancel(meshId);
     SDFBaker.cancelTraining(meshId);
     Renderer.deleteMeshSdf(meshId);
@@ -281,7 +285,7 @@ import FullGLSL from './full-glsl-export.js';
   }
 
   // Info de cada malla para el generador (espacio local = centrado en el centro del bbox).
-  function getMeshShaderInfos() {
+  export function getMeshShaderInfos() {
     const infos = {};
     MeshStore.list().forEach(m => {
       const c = m.bbox.center;
@@ -332,7 +336,7 @@ import FullGLSL from './full-glsl-export.js';
   // "GLSL completo" (js/full-glsl-export.js): { code, msg, kind, target }, o null si no se puede (ya avisó por qué)
   function buildFullGLSL() {
     const r = FullGLSL.buildFullGLSL(S.scene, getMeshShaderInfos(), { manualEditMode: S.manualEditMode, target: fullGLSLTarget });
-    if (r.error) { App.showToast(r.error, 'error', 9000); return null; }
+    if (r.error) { showToast(r.error, 'error', 9000); return null; }
     return r;
   }
 
@@ -342,13 +346,13 @@ import FullGLSL from './full-glsl-export.js';
   // extensión, la página queda congelada mientras compila. El resultado queda en lastCompileMeasure.
   let lastCompileMeasure = null; // { ms, bytes, ok, error, at }
   let measuringCompile = false;
-  async function measureFullGLSLCompile() {
+  export async function measureFullGLSLCompile() {
     if (measuringCompile) return;
     const built = buildFullGLSL();
     if (!built) return;
     measuringCompile = true;
-    App.renderInspector();
-    App.showToast(`Compilando el GLSL completo (${formatBytes(built.code.length)}) para medir…`, 'info', 0);
+    renderInspector();
+    showToast(`Compilando el GLSL completo (${formatBytes(built.code.length)}) para medir…`, 'info', 0);
     await new Promise(r => setTimeout(r, 50)); // que se vea el aviso antes de una posible espera
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
@@ -379,12 +383,12 @@ import FullGLSL from './full-glsl-export.js';
     }
     measuringCompile = false;
     lastCompileMeasure = result;
-    App.renderInspector();
-    App.showToast(result.ok ? `GLSL completo: compila en ${(result.ms / 1000).toFixed(1)} s en esta máquina (${formatBytes(result.bytes)}).`
+    renderInspector();
+    showToast(result.ok ? `GLSL completo: compila en ${(result.ms / 1000).toFixed(1)} s en esta máquina (${formatBytes(result.bytes)}).`
       : `El GLSL completo no compiló: ${result.error}`, result.ok ? 'ok' : 'error', result.ok ? 6000 : 12000);
   }
 
-  function exportFullGLSL() {
+  export function exportFullGLSL() {
     const built = buildFullGLSL();
     if (!built) return;
     const { code, msg, kind } = built;
@@ -399,9 +403,9 @@ import FullGLSL from './full-glsl-export.js';
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 
     // El aviso no espera al portapapeles (puede tardar o quedar pendiente de un permiso).
-    App.showToast(`${msg}. Descargado.`, kind, 5000);
+    showToast(`${msg}. Descargado.`, kind, 5000);
     navigator.clipboard.writeText(code)
-      .then(() => App.showToast(`${msg}. Descargado y copiado al portapapeles.`, kind, 5000))
+      .then(() => showToast(`${msg}. Descargado y copiado al portapapeles.`, kind, 5000))
       .catch(() => { /* ya está descargado: alcanza */ });
   }
 
@@ -411,7 +415,7 @@ import FullGLSL from './full-glsl-export.js';
   // la silueta engorda y las normales se tuercen (medido con chef_hat a tamaño 0,1: error de
   // profundidad 3,3 %, normales 45° en el p95; a tamaño 3: 0,12 % y 0°). Desde det > tamaño/500.
   const DET_MAX_FRACTION = 1 / 500;
-  function smallMeshDetWarning(size) {
+  export function smallMeshDetWarning(size) {
     const det = Number(S.scene.globals.det) || 0.001;
     if (!(size > 0) || det <= size * DET_MAX_FRACTION) return null;
     return `Objeto chico (${fmtLen(size)}) para "Detalle (det)" = ${det}: se pierden aristas y detalle. ` +
@@ -429,7 +433,7 @@ import FullGLSL from './full-glsl-export.js';
     ['Formato', 'Preferí GLB (binario). STL no guarda normales ni materiales.'],
     ['GLSL completo', `Exacto hasta ${formatCount(FULL_GLSL_MAX_CLUSTER_TRIANGLES)} triángulos (malla cerrada; en Shadertoy unos 3.000, según el tope de arrays); más que eso va como red neuronal (aproximada).`]
   ];
-  function buildBlenderExportGuide() {
+  export function buildBlenderExportGuide() {
     const det = document.createElement('details');
     det.className = 'mesh-guide';
     const sum = document.createElement('summary');
@@ -452,7 +456,7 @@ import FullGLSL from './full-glsl-export.js';
   // taparían la escena y quedarían más lejos que la distancia máxima del raymarching)
   const MESH_AUTO_NORMALIZE = 20;
 
-  function addMeshNodeToScene(mesh) {
+  export function addMeshNodeToScene(mesh) {
     const c = mesh.bbox.center;
     const longest = Math.max(mesh.bbox.size.x, mesh.bbox.size.y, mesh.bbox.size.z);
     // Como "Normalizar a 2": tamaño 2 y la posición escalada por el mismo factor (cambio de unidades)
@@ -467,19 +471,19 @@ import FullGLSL from './full-glsl-export.js';
     node.meshId = mesh.id;
     node.params = k !== 1 ? { size: 2 } : {};
     S.scene.nodes.push(node);
-    App.selectNode(node.id);
-    App.switchLeftTab('hierarchy');
-    App.renderInspector();
-    App.recompileSceneShader();
+    selectNode(node.id);
+    switchLeftTab('hierarchy');
+    renderInspector();
+    recompileSceneShader();
     if (k !== 1) {
       frameMesh(mesh);
-      App.showToast(`"${mesh.name}" mide ${fmtLen(longest)} (¿milímetros?): se agregó normalizada a 2 y se encuadró. "Original" en el inspector vuelve a la escala del archivo.`, 'warn', 9000);
+      showToast(`"${mesh.name}" mide ${fmtLen(longest)} (¿milímetros?): se agregó normalizada a 2 y se encuadró. "Original" en el inspector vuelve a la escala del archivo.`, 'warn', 9000);
     }
     const detWarn = smallMeshDetWarning(k !== 1 ? 2 : longest);
-    if (detWarn) App.showToast(detWarn, 'warn', 9000);
+    if (detWarn) showToast(detWarn, 'warn', 9000);
   }
 
-  function sdfBadgeHtml(mesh) {
+  export function sdfBadgeHtml(mesh) {
     const nn = mesh.neural.status === 'ready' ? `<span class="badge badge-op-union" title="Red neuronal entrenada${mesh.view === 'neural' ? ' (el editor la está mostrando)' : ''}">RED${mesh.view === 'neural' ? ' 👁' : ''}</span>` : '';
     return sdfGridBadgeHtml(mesh) + nn;
   }
@@ -496,7 +500,7 @@ import FullGLSL from './full-glsl-export.js';
   // ==========================================================================
 
   // El select del destino de "GLSL completo" (barra superior): valida y lo recuerda en este navegador
-  function setFullGLSLTarget(value) {
+  export function setFullGLSLTarget(value) {
     fullGLSLTarget = FullGLSL.FULL_GLSL_TARGETS[value] ? value : 'webgl1';
     try { localStorage.setItem(FULL_GLSL_TARGET_KEY, fullGLSLTarget); } catch (e) { /* sin almacenamiento: solo esta sesión */ }
   }
@@ -505,10 +509,4 @@ import FullGLSL from './full-glsl-export.js';
     fullGLSLTarget: [() => fullGLSLTarget, v => { fullGLSLTarget = v; }],
     lastCompileMeasure: [() => lastCompileMeasure, v => { lastCompileMeasure = v; }],
     measuringCompile: [() => measuringCompile, v => { measuringCompile = v; }],
-  });
-  App.register({
-    setupMeshImport, frameMesh, startSdfBake, startNeuralTraining, cancelNeuralTraining, removeMesh,
-    getMeshShaderInfos, measureFullGLSLCompile, exportFullGLSL, smallMeshDetWarning, buildBlenderExportGuide,
-    addMeshNodeToScene, sdfBadgeHtml, setFullGLSLTarget,
-    LARGE_MESH_TRIANGLES, // constante: el inspector de malla avisa por encima de esto
   });

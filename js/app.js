@@ -9,6 +9,11 @@ import App from './app-core.js'; // estado y funciones compartidas con los app-*
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
 import LiveParams from './live-params.js';
+import { renderLeftPanel, setupLeftTabs, setupShaderEditorEvents, setupTopbar } from './app-panels.js';
+import { cameraMoved, setupViewportInteractions } from './app-viewport.js';
+import { getMeshShaderInfos, setupMeshImport, startSdfBake } from './app-meshes.js';
+import { renderInspector } from './app-inspector.js';
+import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-history.js';
 
   const presets = getPresets();
   let scene = JSON.parse(JSON.stringify(presets.base_user));
@@ -35,16 +40,16 @@ import LiveParams from './live-params.js';
     currentShaderCode: [() => currentShaderCode, () => { throw new Error('currentShaderCode es de solo lectura'); }],
   });
 
-  function getSelectedNode() {
+  export function getSelectedNode() {
     return scene.nodes.find(n => n.id === selectedNodeId) || null;
   }
 
-  function selectNode(id) {
+  export function selectNode(id) {
     selectedNodeId = id;
     selectedMeshId = null;
   }
 
-  function selectMesh(id) {
+  export function selectMesh(id) {
     selectedMeshId = id;
   }
 
@@ -52,34 +57,35 @@ import LiveParams from './live-params.js';
     return MeshStore.list().map(m => ({ name: m.name, bbox: m.bbox, selected: m.id === selectedMeshId }));
   }
 
-  function init() {
+  // Arranca la interfaz. La llama main.js cuando ya cargaron todos los módulos (ver app-core.js)
+  export function init() {
     const glCanvas = document.getElementById('glCanvas');
     const gizmoCanvas = document.getElementById('gizmoCanvas');
     Renderer.init(glCanvas, gizmoCanvas);
 
-    App.setupTopbar();
-    App.setupLeftTabs();
-    App.setupViewportInteractions(gizmoCanvas);
-    App.setupShaderEditorEvents();
-    App.setupMeshImport();
+    setupTopbar();
+    setupLeftTabs();
+    setupViewportInteractions(gizmoCanvas);
+    setupShaderEditorEvents();
+    setupMeshImport();
 
     MeshStore.onChange(() => {
       if (selectedMeshId && !MeshStore.get(selectedMeshId)) selectedMeshId = null;
       // Malla recién importada, o con eje/resolución cambiados: (re)generar su SDF.
       MeshStore.list()
         .filter(m => m.sdf.status === 'idle')
-        .forEach(m => queueMicrotask(() => App.startSdfBake(m.id)));
-      App.renderLeftPanel();
-      App.renderInspector();
+        .forEach(m => queueMicrotask(() => startSdfBake(m.id)));
+      renderLeftPanel();
+      renderInspector();
       // Los nodos malla cambian de marcador (bbox) a textura cuando termina el SDF.
       if (scene.nodes.some(n => n.type === 'mesh')) recompileSceneShader();
     });
 
-    App.renderLeftPanel();
-    App.renderInspector();
+    renderLeftPanel();
+    renderInspector();
     recompileSceneShader();
-    App.commitHistory(); // estado inicial: el primer "deshacer" vuelve acá
-    App.setupHistoryAndProject();
+    commitHistory(); // estado inicial: el primer "deshacer" vuelve acá
+    setupHistoryAndProject();
 
     // Start render loop
     function animate() {
@@ -93,13 +99,13 @@ import LiveParams from './live-params.js';
     requestAnimationFrame(animate);
   }
 
-  function recompileSceneShader( updateTextarea = true ) {
-    App.noteSceneChanged(); // foto para deshacer (app-history.js)
+  export function recompileSceneShader( updateTextarea = true ) {
+    noteSceneChanged(); // foto para deshacer (app-history.js)
     let res;
     if (!manualEditMode) {
-      const meshes = App.getMeshShaderInfos();
+      const meshes = getMeshShaderInfos();
       currentShaderCode = generateMasterShader(scene, { meshes });
-      // El editor compila la versión con la cámara en uniforms: moverla no recompila (ver App.cameraMoved)
+      // El editor compila la versión con la cámara en uniforms: moverla no recompila (ver cameraMoved)
       renderCode = generateMasterShader(scene, { meshes, cameraUniforms: true });
       if (updateTextarea) {
         const area = document.getElementById('shaderCodeArea');
@@ -187,7 +193,7 @@ import LiveParams from './live-params.js';
   // Avisos sobre el visor (abajo): info, ok, warn o error; ms = 0 lo deja fijo
   let toastTimer = null;
 
-  function showToast(message, kind = 'info', ms = 4000) {
+  export function showToast(message, kind = 'info', ms = 4000) {
     const el = document.getElementById('viewportToast');
     if (!el) return;
     el.textContent = message;
@@ -196,17 +202,13 @@ import LiveParams from './live-params.js';
     if (ms > 0) toastTimer = setTimeout(() => el.classList.remove('visible'), ms);
   }
 
-  // Lo que usan los app-*.js
-  App.register({ recompileSceneShader, showToast, selectNode, selectMesh, getSelectedNode });
 
-  // main.js carga los scripts cuando el documento ya puede estar listo
-  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
-  else init();
-
-  // API del módulo. También queda en window.SDFApp mientras haya scripts clásicos que la lean.
+  // API del módulo (export default). También en window.SDFApp: es la entrada para mirar el editor
+  // desde afuera (tools/ui-smoke.html, la consola del navegador).
   const API = {
     getScene: () => scene,
-    getShaderCode: () => currentShaderCode
+    getShaderCode: () => currentShaderCode,
+    MeshStore,
   };
   window.SDFApp = API;
   export default API;

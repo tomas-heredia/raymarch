@@ -2,7 +2,7 @@
 // Mallas importadas en el shader: sdMesh_<id> en cada representación (grilla, vista exacta con BVH,
 // "GLSL completo" en clusters / con simetría / con copias / winding number, red neuronal) y los
 // helpers GLSL que usan. Sin DOM ni estado: recibe la info de cada malla (getMeshShaderInfos de app.js).
-// Lo usa shader-generator.js (window.ShaderMesh): cargar antes que él.
+// Lo importa shader-generator.js.
 // ============================================================================
 
 import { fmt } from './sdf-library.js';
@@ -1409,7 +1409,7 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     };
   }
 
-  // API del módulo. También queda en window.ShaderMesh mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     isValidMeshId,
     meshMaxDim,
@@ -1428,6 +1428,5 @@ ${sm ? `    if (meshNrmMode == 1) { meshP0_${meshId} = p; meshD0_${meshId} = d; 
     usesClusters,
     generateMeshFunction
   };
-  window.ShaderMesh = API;
   export default API;
   export { isValidMeshId, meshMaxDim, meshPrimitive, MESH_TRI_HELPER, NORMAL_LOOP, NORMAL_LOOP_SMOOTH, MESH_SMOOTH_HELPER, SMOOTH_COS, fmtColor, countMeshTriangles, MESH_EXACT_HELPER, ARRAY_BUDGET, clusterArrayCost, meshRepresentation, usesClusters, generateMeshFunction };

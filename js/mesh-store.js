@@ -347,7 +347,7 @@
     if (st.view === 'grid' || (st.view === 'neural' && mesh.neural.status === 'ready')) mesh.view = st.view;
   }
 
-  // API del módulo. También queda en window.SDFMeshStore mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     add,
     serialize,
@@ -374,6 +374,5 @@
     onChange: fn => listeners.push(fn),
     computeBBox
   };
-  window.SDFMeshStore = API;
   export default API;
   export { add, serialize, remove, get, setUpAxis, setSdfResolution, setSdf, setNeural, setNeuralQuality, setView, setShading, setSymmetryExport, setInstanceExport, setTextureExport, setCloseHoles, setColorMode, getEditorPositions, getEditorNormals, getLocalPositions, SDF_RESOLUTIONS, NEURAL_QUALITIES, computeBBox };

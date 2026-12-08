@@ -34,8 +34,8 @@ await bootEditor({ until: 'js/shader-generator.js' }); // lee los .glsl y carga 
 //   A: el actual de shader-generator.js (árbol de if con 3 vec3 por triángulo)
 //   B: indexado (árbol de vértices únicos + árbol de 3 índices int por triángulo)
 // ============================================================================
-const { createNode } = window.SDFLibrary;
-const { generateMasterShader, getPresets } = window.ShaderGenerator;
+const { createNode } = await import('../js/sdf-library.js');
+const { generateMasterShader, getPresets } = await import('../js/shader-generator.js');
 
 const MESH_ID = 'mesh_bench';
 const STOP_MS = 3000;

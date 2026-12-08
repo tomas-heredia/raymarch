@@ -8,21 +8,25 @@ import { PRIMITIVES } from './sdf-library.js';
 import { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } from './ui-rows.js';
 import App from './app-core.js';
 import MeshStore from './mesh-store.js';
+import { renderMeshInspector } from './app-mesh-inspector.js';
+import { getSelectedNode, recompileSceneShader, selectMesh } from './app.js';
+import { renderLeftPanel } from './app-panels.js';
+import { smallMeshDetWarning } from './app-meshes.js';
 
   const S = App.state;
 
-  function renderInspector() {
+  export function renderInspector() {
     const container = document.getElementById('inspectorBody');
     if (!container) return;
     container.innerHTML = '';
 
     const mesh = S.selectedMeshId && MeshStore.get(S.selectedMeshId);
     if (mesh) {
-      App.renderMeshInspector(container, mesh);
+      renderMeshInspector(container, mesh);
       return;
     }
 
-    const node = App.getSelectedNode();
+    const node = getSelectedNode();
     if (!node) {
       container.innerHTML = `<div style="padding:20px;color:var(--text-muted);text-align:center;">Seleccioná o agregá una forma SDF para editar sus parámetros, transformaciones y subdivisión de dominio.</div>`;
       return;
@@ -44,8 +48,8 @@ import MeshStore from './mesh-store.js';
     const csgRows = [
       buildTextRow('Nombre', node.name, v => {
         node.name = v;
-        App.renderLeftPanel();
-        App.recompileSceneShader();
+        renderLeftPanel();
+        recompileSceneShader();
       }),
       buildSelectRow('Geometría IQ', node.type, primOptions, v => {
         const newPrim = PRIMITIVES[v];
@@ -54,9 +58,9 @@ import MeshStore from './mesh-store.js';
         delete node.meshId;
         node.params = {};
         newPrim.params.forEach(p => { node.params[p.id] = p.default; });
-        App.renderLeftPanel();
+        renderLeftPanel();
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       buildSelectRow('Operación CSG', node.operation, [
         { value: 'union', label: 'Unión Exacta — min(d1, d2)' },
@@ -68,9 +72,9 @@ import MeshStore from './mesh-store.js';
         { value: 'xor', label: 'XOR Exacto — opXor(a, b)' }
       ], v => {
         node.operation = v;
-        App.renderLeftPanel();
+        renderLeftPanel();
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       })
     ];
 
@@ -78,7 +82,7 @@ import MeshStore from './mesh-store.js';
       csgRows.push(
         buildSliderRow('Suavizado (k)', node.smoothK, 0.01, 5.0, 0.02, v => {
           node.smoothK = v;
-          App.recompileSceneShader();
+          recompileSceneShader();
         })
       );
     }
@@ -87,7 +91,7 @@ import MeshStore from './mesh-store.js';
       csgRows.push(
         buildCheckboxRow('Invertir Orden (opSmoothSubtraction(d, geo))', node.swapOrder, v => {
           node.swapOrder = v;
-          App.recompileSceneShader();
+          recompileSceneShader();
         })
       );
     }
@@ -105,12 +109,12 @@ import MeshStore from './mesh-store.js';
       ], v => {
         cc.mode = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       buildColorRow('Color Principal (c1)', cc.color1, v => {
         cc.color1 = v;
-        App.renderLeftPanel();
-        App.recompileSceneShader();
+        renderLeftPanel();
+        recompileSceneShader();
       })
     ];
 
@@ -118,7 +122,7 @@ import MeshStore from './mesh-store.js';
       colorRows.push(
         buildColorRow('Color Secundario (c2)', cc.color2, v => {
           cc.color2 = v;
-          App.recompileSceneShader();
+          recompileSceneShader();
         })
       );
     }
@@ -129,9 +133,9 @@ import MeshStore from './mesh-store.js';
           { value: 'x', label: 'indexx (Eje X)' },
           { value: 'y', label: 'indexy (Eje Y)' },
           { value: 'z', label: 'indexz (Eje Z)' }
-        ], v => { cc.waveIndexAxis = v; App.recompileSceneShader(); }),
-        buildSliderRow('Frecuencia Índice', cc.waveFreq, 0.1, 10.0, 0.1, v => { cc.waveFreq = v; App.recompileSceneShader(); }),
-        buildSliderRow('Velocidad time', cc.waveSpeed, -10.0, 10.0, 0.1, v => { cc.waveSpeed = v; App.recompileSceneShader(); })
+        ], v => { cc.waveIndexAxis = v; recompileSceneShader(); }),
+        buildSliderRow('Frecuencia Índice', cc.waveFreq, 0.1, 10.0, 0.1, v => { cc.waveFreq = v; recompileSceneShader(); }),
+        buildSliderRow('Velocidad time', cc.waveSpeed, -10.0, 10.0, 0.1, v => { cc.waveSpeed = v; recompileSceneShader(); })
       );
     }
 
@@ -140,7 +144,7 @@ import MeshStore from './mesh-store.js';
         { value: 'auto', label: 'Automática / Smooth Blend' },
         { value: 'rawDistanceMix', label: 'Mix Crudo (Tu Shader Base)' },
         { value: 'override', label: 'Sobrescribir objcol' }
-      ], v => { cc.blendStyle = v; App.recompileSceneShader(); })
+      ], v => { cc.blendStyle = v; recompileSceneShader(); })
     );
 
     container.appendChild(buildSection('2. Color & Mezcla en objcol', colorRows));
@@ -160,9 +164,9 @@ import MeshStore from './mesh-store.js';
         buildSelectRow('Malla', node.meshId, meshOptions, v => {
           node.meshId = v;
           delete node.params.size; // el tamaño por defecto depende de la malla
-          App.renderLeftPanel();
+          renderLeftPanel();
           renderInspector();
-          App.recompileSceneShader();
+          recompileSceneShader();
         }),
         buildInfoRow('SDF', status)
       ];
@@ -174,7 +178,7 @@ import MeshStore from './mesh-store.js';
         meshRows.push(
           buildSliderRow('Tamaño (lado mayor)', Number(size.toPrecision(4)),
             sizeStep, Math.max(10, origSize * 4), sizeStep, v => {
-              if (v > 0) { node.params.size = v; App.recompileSceneShader(); }
+              if (v > 0) { node.params.size = v; recompileSceneShader(); }
             })
         );
         const sizeActions = document.createElement('div');
@@ -189,12 +193,12 @@ import MeshStore from './mesh-store.js';
             ['x', 'y', 'z'].forEach(a => { node.position[a] = Number((node.position[a] * factor).toPrecision(9)); });
             if (value === null) delete node.params.size; else node.params.size = value;
             renderInspector();
-            App.recompileSceneShader();
+            recompileSceneShader();
           });
           sizeActions.appendChild(b);
         });
         meshRows.push(sizeActions);
-        const detWarn = App.smallMeshDetWarning(size);
+        const detWarn = smallMeshDetWarning(size);
         if (detWarn) {
           const el = document.createElement('div');
           el.className = 'mesh-warning';
@@ -205,13 +209,13 @@ import MeshStore from './mesh-store.js';
           const key = 's' + ax;
           meshRows.push(buildSliderRow(`Escala ${ax.toUpperCase()}`, Number(node.params[key]) > 0 ? Number(node.params[key]) : 1,
             0.05, 4, 0.05, v => {
-              if (v > 0) { node.params[key] = v; App.recompileSceneShader(); }
+              if (v > 0) { node.params[key] = v; recompileSceneShader(); }
             }));
         });
         const btnOpen = document.createElement('button');
         btnOpen.className = 'btn';
         btnOpen.textContent = 'Ver malla (resolución, eje…)';
-        btnOpen.addEventListener('click', () => { App.selectMesh(linked.id); App.renderLeftPanel(); renderInspector(); });
+        btnOpen.addEventListener('click', () => { selectMesh(linked.id); renderLeftPanel(); renderInspector(); });
         meshRows.push(btnOpen);
       }
     }
@@ -219,7 +223,7 @@ import MeshStore from './mesh-store.js';
     const paramRows = prim.params.map(pDef =>
       buildSliderRow(pDef.label, node.params[pDef.id], pDef.min, pDef.max, pDef.step, v => {
         node.params[pDef.id] = v;
-        App.recompileSceneShader();
+        recompileSceneShader();
       })
     );
 
@@ -228,7 +232,7 @@ import MeshStore from './mesh-store.js';
         buildCheckboxRow('Modular Tamaño con sin(index + time)', node.sizeModEnabled, v => {
           node.sizeModEnabled = v;
           renderInspector();
-          App.recompileSceneShader();
+          recompileSceneShader();
         })
       );
       if (node.sizeModEnabled) {
@@ -237,10 +241,10 @@ import MeshStore from './mesh-store.js';
             { value: 'x', label: 'indexx' },
             { value: 'y', label: 'indexy' },
             { value: 'z', label: 'indexz' }
-          ], v => { node.sizeModAxis = v; App.recompileSceneShader(); }),
-          buildSliderRow('Frec. Onda Tamaño', node.sizeModFreq, 0.5, 25.0, 0.5, v => { node.sizeModFreq = v; App.recompileSceneShader(); }),
-          buildSliderRow('Vel. time Tamaño', node.sizeModSpeed, -10.0, 10.0, 0.2, v => { node.sizeModSpeed = v; App.recompileSceneShader(); }),
-          buildSliderRow('Amplitud Tamaño', node.sizeModAmp, 0.0, 3.0, 0.05, v => { node.sizeModAmp = v; App.recompileSceneShader(); })
+          ], v => { node.sizeModAxis = v; recompileSceneShader(); }),
+          buildSliderRow('Frec. Onda Tamaño', node.sizeModFreq, 0.5, 25.0, 0.5, v => { node.sizeModFreq = v; recompileSceneShader(); }),
+          buildSliderRow('Vel. time Tamaño', node.sizeModSpeed, -10.0, 10.0, 0.2, v => { node.sizeModSpeed = v; recompileSceneShader(); }),
+          buildSliderRow('Amplitud Tamaño', node.sizeModAmp, 0.0, 3.0, 0.05, v => { node.sizeModAmp = v; recompileSceneShader(); })
         );
       }
     }
@@ -254,26 +258,26 @@ import MeshStore from './mesh-store.js';
 
     // 4. 3D Transform (Position, Rotation, Scale & Time Animation)
     container.appendChild(buildSection('4. Transformación 3D & Animación', [
-      buildVec3Row('Posición (XYZ)', node.position, 0.1, () => App.recompileSceneShader()),
-      buildVec3Row('Velocidad (time*)', node.linearVel, 0.2, () => App.recompileSceneShader()),
-      buildVec3Row('Rotación (rad)', node.rot, 0.05, () => App.recompileSceneShader()),
-      buildVec3Row('Giro (time*)', node.rotSpeed, 0.05, () => App.recompileSceneShader()),
+      buildVec3Row('Posición (XYZ)', node.position, 0.1, () => recompileSceneShader()),
+      buildVec3Row('Velocidad (time*)', node.linearVel, 0.2, () => recompileSceneShader()),
+      buildVec3Row('Rotación (rad)', node.rot, 0.05, () => recompileSceneShader()),
+      buildVec3Row('Giro (time*)', node.rotSpeed, 0.05, () => recompileSceneShader()),
       buildSliderRow('Escala Uniforme', node.scale, 0.1, 5.0, 0.05, v => {
         node.scale = v;
-        App.recompileSceneShader();
+        recompileSceneShader();
       })
     ]));
 
     // 5. Domain Subdivision & Symmetry (IQ Domain Operations)
     const dom = node.domain;
     const domRows = [
-      buildCheckboxRow('Simetría Eje X — p.x = abs(p.x)', dom.symX, v => { dom.symX = v; renderInspector(); App.recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Eje Y — p.y = abs(p.y)', dom.symY, v => { dom.symY = v; renderInspector(); App.recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Eje Z — p.z = abs(p.z)', dom.symZ, v => { dom.symZ = v; renderInspector(); App.recompileSceneShader(); })
+      buildCheckboxRow('Simetría Eje X — p.x = abs(p.x)', dom.symX, v => { dom.symX = v; renderInspector(); recompileSceneShader(); }),
+      buildCheckboxRow('Simetría Eje Y — p.y = abs(p.y)', dom.symY, v => { dom.symY = v; renderInspector(); recompileSceneShader(); }),
+      buildCheckboxRow('Simetría Eje Z — p.z = abs(p.z)', dom.symZ, v => { dom.symZ = v; renderInspector(); recompileSceneShader(); })
     ];
 
     if (dom.symX || dom.symY || dom.symZ) {
-      domRows.push(buildVec3Row('Offset Simetría', dom.symOffset, 0.1, () => App.recompileSceneShader()));
+      domRows.push(buildVec3Row('Offset Simetría', dom.symOffset, 0.1, () => recompileSceneShader()));
     }
 
     domRows.push(
@@ -284,22 +288,22 @@ import MeshStore from './mesh-store.js';
         { value: 'polar', label: 'Repetición Polar / Radial (opRepPolar)' }
       ], v => {
         dom.repMode = v;
-        App.renderLeftPanel();
+        renderLeftPanel();
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       })
     );
 
     if (dom.repMode === 'infinite') {
       domRows.push(
-        buildVec3Row('Tamaño Celda (ms)', dom.ms, 0.5, () => App.recompileSceneShader()),
-        buildCheckboxRow('Repetir en X (mod p.x)', dom.repAxes.x, v => { dom.repAxes.x = v; App.recompileSceneShader(); }),
-        buildCheckboxRow('Repetir en Y (mod p.y)', dom.repAxes.y, v => { dom.repAxes.y = v; App.recompileSceneShader(); }),
-        buildCheckboxRow('Repetir en Z (mod p.z)', dom.repAxes.z, v => { dom.repAxes.z = v; App.recompileSceneShader(); }),
+        buildVec3Row('Tamaño Celda (ms)', dom.ms, 0.5, () => recompileSceneShader()),
+        buildCheckboxRow('Repetir en X (mod p.x)', dom.repAxes.x, v => { dom.repAxes.x = v; recompileSceneShader(); }),
+        buildCheckboxRow('Repetir en Y (mod p.y)', dom.repAxes.y, v => { dom.repAxes.y = v; recompileSceneShader(); }),
+        buildCheckboxRow('Repetir en Z (mod p.z)', dom.repAxes.z, v => { dom.repAxes.z = v; recompileSceneShader(); }),
         buildCheckboxRow('Desplazar por Onda de Índice (sin(index+time))', dom.indexWaveEnabled, v => {
           dom.indexWaveEnabled = v;
           renderInspector();
-          App.recompileSceneShader();
+          recompileSceneShader();
         })
       );
       if (dom.indexWaveEnabled) {
@@ -308,31 +312,31 @@ import MeshStore from './mesh-store.js';
             { value: 'x', label: 'p.x +=' },
             { value: 'y', label: 'p.y +=' },
             { value: 'z', label: 'p.z +=' }
-          ], v => { dom.indexWaveTargetAxis = v; App.recompileSceneShader(); }),
+          ], v => { dom.indexWaveTargetAxis = v; recompileSceneShader(); }),
           buildSelectRow('Índice Fuente', dom.indexWaveSourceAxis, [
             { value: 'x', label: 'indexx' },
             { value: 'y', label: 'indexy' },
             { value: 'z', label: 'indexz' }
-          ], v => { dom.indexWaveSourceAxis = v; App.recompileSceneShader(); }),
-          buildSliderRow('Frec. Índice', dom.indexWaveFreq, 0.1, 10.0, 0.1, v => { dom.indexWaveFreq = v; App.recompileSceneShader(); }),
-          buildSliderRow('Amplitud Onda', dom.indexWaveAmp, 0.0, 5.0, 0.1, v => { dom.indexWaveAmp = v; App.recompileSceneShader(); })
+          ], v => { dom.indexWaveSourceAxis = v; recompileSceneShader(); }),
+          buildSliderRow('Frec. Índice', dom.indexWaveFreq, 0.1, 10.0, 0.1, v => { dom.indexWaveFreq = v; recompileSceneShader(); }),
+          buildSliderRow('Amplitud Onda', dom.indexWaveAmp, 0.0, 5.0, 0.1, v => { dom.indexWaveAmp = v; recompileSceneShader(); })
         );
       }
     } else if (dom.repMode === 'finite') {
       domRows.push(
-        buildVec3Row('Separación (s)', dom.limPeriod, 0.2, () => App.recompileSceneShader()),
-        buildVec3Row('Límite - (limA)', dom.limMin, 1.0, () => App.recompileSceneShader()),
-        buildVec3Row('Límite + (limB)', dom.limMax, 1.0, () => App.recompileSceneShader())
+        buildVec3Row('Separación (s)', dom.limPeriod, 0.2, () => recompileSceneShader()),
+        buildVec3Row('Límite - (limA)', dom.limMin, 1.0, () => recompileSceneShader()),
+        buildVec3Row('Límite + (limB)', dom.limMax, 1.0, () => recompileSceneShader())
       );
     } else if (dom.repMode === 'polar') {
       domRows.push(
-        buildSliderRow('Repeticiones (N)', dom.polarCount, 2, 32, 1, v => { dom.polarCount = Math.round(v); App.recompileSceneShader(); }),
+        buildSliderRow('Repeticiones (N)', dom.polarCount, 2, 32, 1, v => { dom.polarCount = Math.round(v); recompileSceneShader(); }),
         buildSelectRow('Plano Polar', dom.polarPlane, [
           { value: 'xz', label: 'Plano XZ (Alrededor de Y)' },
           { value: 'xy', label: 'Plano XY (Alrededor de Z)' },
           { value: 'yz', label: 'Plano YZ (Alrededor de X)' }
-        ], v => { dom.polarPlane = v; App.recompileSceneShader(); }),
-        buildSliderRow('Radio Offset', dom.polarRadiusOffset, 0.0, 10.0, 0.1, v => { dom.polarRadiusOffset = v; App.recompileSceneShader(); })
+        ], v => { dom.polarPlane = v; recompileSceneShader(); }),
+        buildSliderRow('Radio Offset', dom.polarRadiusOffset, 0.0, 10.0, 0.1, v => { dom.polarRadiusOffset = v; recompileSceneShader(); })
       );
     }
 
@@ -345,77 +349,76 @@ import MeshStore from './mesh-store.js';
       buildCheckboxRow('Elongación Exacta (opElongate)', mod.elongateEnabled, v => {
         mod.elongateEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.elongateEnabled ? [
-        buildVec3Row('Elongar (h)', mod.elongate, 0.05, () => App.recompileSceneShader())
+        buildVec3Row('Elongar (h)', mod.elongate, 0.05, () => recompileSceneShader())
       ] : []),
 
       // Rounding
       buildCheckboxRow('Redondear Bordes (opRound: d - r)', mod.roundEnabled, v => {
         mod.roundEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.roundEnabled ? [
-        buildSliderRow('Radio (r)', mod.roundRad, 0.0, 1.5, 0.02, v => { mod.roundRad = v; App.recompileSceneShader(); })
+        buildSliderRow('Radio (r)', mod.roundRad, 0.0, 1.5, 0.02, v => { mod.roundRad = v; recompileSceneShader(); })
       ] : []),
 
       // Onion
       buildCheckboxRow('Ahuecar / Capas Cebolla (opOnion)', mod.onionEnabled, v => {
         mod.onionEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.onionEnabled ? [
-        buildSliderRow('Grosor Capa', mod.onionThickness, 0.01, 1.0, 0.01, v => { mod.onionThickness = v; App.recompileSceneShader(); }),
-        buildSliderRow('N° de Capas', mod.onionLayers, 1, 4, 1, v => { mod.onionLayers = Math.round(v); App.recompileSceneShader(); })
+        buildSliderRow('Grosor Capa', mod.onionThickness, 0.01, 1.0, 0.01, v => { mod.onionThickness = v; recompileSceneShader(); }),
+        buildSliderRow('N° de Capas', mod.onionLayers, 1, 4, 1, v => { mod.onionLayers = Math.round(v); recompileSceneShader(); })
       ] : []),
 
       // Twist
       buildCheckboxRow('Torsión Espacial (opTwist)', mod.twistEnabled, v => {
         mod.twistEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.twistEnabled ? [
         buildSelectRow('Eje Torsión', mod.twistAxis, [
           { value: 'y', label: 'Eje Y (XZ gira con Y)' },
           { value: 'x', label: 'Eje X (YZ gira con X)' },
           { value: 'z', label: 'Eje Z (XY gira con Z)' }
-        ], v => { mod.twistAxis = v; App.recompileSceneShader(); }),
-        buildSliderRow('Fuerza Torsión (k)', mod.twistAmount, -5.0, 5.0, 0.05, v => { mod.twistAmount = v; App.recompileSceneShader(); })
+        ], v => { mod.twistAxis = v; recompileSceneShader(); }),
+        buildSliderRow('Fuerza Torsión (k)', mod.twistAmount, -5.0, 5.0, 0.05, v => { mod.twistAmount = v; recompileSceneShader(); })
       ] : []),
 
       // Bend
       buildCheckboxRow('Curvatura Espacial (opBend)', mod.bendEnabled, v => {
         mod.bendEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.bendEnabled ? [
         buildSelectRow('Eje Curvatura', mod.bendAxis, [
           { value: 'x', label: 'Curvar XY a lo largo de X' },
           { value: 'y', label: 'Curvar YZ a lo largo de Y' },
           { value: 'z', label: 'Curvar XZ a lo largo de Z' }
-        ], v => { mod.bendAxis = v; App.recompileSceneShader(); }),
-        buildSliderRow('Fuerza Curva (k)', mod.bendAmount, -3.0, 3.0, 0.05, v => { mod.bendAmount = v; App.recompileSceneShader(); })
+        ], v => { mod.bendAxis = v; recompileSceneShader(); }),
+        buildSliderRow('Fuerza Curva (k)', mod.bendAmount, -3.0, 3.0, 0.05, v => { mod.bendAmount = v; recompileSceneShader(); })
       ] : []),
 
       // Displacement
       buildCheckboxRow('Desplazamiento Sinusoidal (opDisplace)', mod.displaceEnabled, v => {
         mod.displaceEnabled = v;
         renderInspector();
-        App.recompileSceneShader();
+        recompileSceneShader();
       }),
       ...(mod.displaceEnabled ? [
-        buildSliderRow('Frecuencia (freq)', mod.displaceFreq, 0.5, 25.0, 0.5, v => { mod.displaceFreq = v; App.recompileSceneShader(); }),
-        buildSliderRow('Amplitud (amp)', mod.displaceAmp, 0.0, 0.6, 0.01, v => { mod.displaceAmp = v; App.recompileSceneShader(); }),
-        buildSliderRow('Velocidad time', mod.displaceSpeed, -8.0, 8.0, 0.2, v => { mod.displaceSpeed = v; App.recompileSceneShader(); })
+        buildSliderRow('Frecuencia (freq)', mod.displaceFreq, 0.5, 25.0, 0.5, v => { mod.displaceFreq = v; recompileSceneShader(); }),
+        buildSliderRow('Amplitud (amp)', mod.displaceAmp, 0.0, 0.6, 0.01, v => { mod.displaceAmp = v; recompileSceneShader(); }),
+        buildSliderRow('Velocidad time', mod.displaceSpeed, -8.0, 8.0, 0.2, v => { mod.displaceSpeed = v; recompileSceneShader(); })
       ] : [])
     ];
 
     container.appendChild(buildSection('6. Alteraciones y Deformaciones IQ', modRows));
   }
 
-  App.register({ renderInspector });

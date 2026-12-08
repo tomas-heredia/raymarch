@@ -413,7 +413,7 @@ import { createSDFRuntime } from './sdf-runtime.js';
     renderGizmo(scene, selectedNode, meshBoxes);
   }
 
-  // API del módulo. También queda en window.SDFRenderer mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     init,
     resize,
@@ -443,6 +443,5 @@ import { createSDFRuntime } from './sdf-runtime.js';
     uploadMeshTexture,
     deleteMeshTexture
   };
-  window.SDFRenderer = API;
   export default API;
   export { init, resize, updateFragmentShader, renderFrame, hitTestGizmo, setInteractive, uploadMeshSdf, deleteMeshSdf, getMaxTextureSize, uploadMeshTexture, deleteMeshTexture };

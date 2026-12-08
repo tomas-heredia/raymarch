@@ -1065,13 +1065,12 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
     };
   }
 
-  // API del módulo. También queda en window.ShaderGenerator mientras haya scripts clásicos que la lean.
+  // API del módulo (export default)
   const API = {
     hexToVec3,
     generateMasterShader,
     getPresets,
     countMeshTriangles
   };
-  window.ShaderGenerator = API;
   export default API;
   export { hexToVec3, generateMasterShader, getPresets, countMeshTriangles };
