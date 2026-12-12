@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — WebGL Raymarcher + 3D Transform Gizmo Overlay
+// Isocero — WebGL Raymarcher + 3D Transform Gizmo Overlay
 // Supports uniform float time, uniform vec2 resolution, uniform sampler2D backbuffer
 // Compilar, texturas de mallas y dibujar: sdf-runtime.js (el mismo código que el HTML exportado)
 // ============================================================================
@@ -218,7 +218,7 @@ import { createSDFRuntime } from './sdf-runtime.js';
       const hx = (Number(selectedNode.domain.ms?.x) || 10) * 0.5;
       const hy = (Number(selectedNode.domain.ms?.y) || 10) * 0.5;
       const hz = (Number(selectedNode.domain.ms?.z) || 5) * 0.5;
-      drawWireBox(center3D, hx, hy, hz, cam, 'rgba(0, 245, 212, 0.35)');
+      drawWireBox(center3D, hx, hy, hz, cam, 'rgba(255, 255, 255, 0.35)');
     }
 
     const axisLen = Math.max(1.2, c2d.depth * 0.16);
@@ -288,7 +288,7 @@ import { createSDFRuntime } from './sdf-runtime.js';
 
     // Center pivot dot
     gctx.save();
-    gctx.fillStyle = (hoveredAxis === 'center' || activeDragAxis === 'center') ? '#ffffff' : '#ffbe0b';
+    gctx.fillStyle = (hoveredAxis === 'center' || activeDragAxis === 'center') ? '#ffffff' : '#ff6f5e';
     gctx.strokeStyle = '#000000';
     gctx.lineWidth = 1.5;
     gctx.beginPath();
@@ -306,7 +306,7 @@ import { createSDFRuntime } from './sdf-runtime.js';
     const s = bbox.size;
     // Una malla plana (tamaño 0 en un eje) igual se dibuja como rectángulo.
     drawWireBox(bbox.center, s.x / 2, s.y / 2, s.z / 2, cam,
-      selected ? 'rgba(255, 190, 11, 0.95)' : 'rgba(255, 190, 11, 0.4)',
+      selected ? 'rgba(255, 111, 94, 0.95)' : 'rgba(255, 255, 255, 0.3)',
       { dashed: !selected, lineWidth: selected ? 1.6 : 1.1 });
 
     if (!selected) return;
@@ -317,9 +317,9 @@ import { createSDFRuntime } from './sdf-runtime.js';
     gctx.save();
     gctx.font = '11px "Segoe UI", system-ui, sans-serif';
     const w = gctx.measureText(label).width + 10;
-    gctx.fillStyle = 'rgba(12, 15, 24, 0.85)';
+    gctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
     gctx.fillRect(tag.x, tag.y - 20, w, 17);
-    gctx.fillStyle = '#ffbe0b';
+    gctx.fillStyle = '#ff6f5e';
     gctx.fillText(label, tag.x + 5, tag.y - 7);
     gctx.restore();
   }

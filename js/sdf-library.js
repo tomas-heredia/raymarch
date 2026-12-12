@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Registro de primitivas SDF, helpers GLSL y nodos
+// Isocero — Registro de primitivas SDF, helpers GLSL y nodos
 // Reference: https://iquilezles.org/articles/distfunctions/
 //
 // Las primitivas NO viven acá: cada una se declara con registerPrimitive()

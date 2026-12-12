@@ -280,12 +280,12 @@ import { getPresets } from './shader-generator.js';
     const btnAdd = document.createElement('button');
     btnAdd.className = 'btn btn-primary';
     btnAdd.style.flex = '1';
-    btnAdd.textContent = `+ Agregar Geometría IQ (${Object.keys(PRIMITIVES).length})`;
+    btnAdd.textContent = 'Agregar forma';
     btnAdd.addEventListener('click', () => switchLeftTab('catalog'));
 
     const btnClear = document.createElement('button');
     btnClear.className = 'btn';
-    btnClear.title = 'Limpiar escena y dejar 1 esfera';
+    btnClear.title = 'Vaciar la escena y dejar una esfera';
     btnClear.textContent = 'Limpiar';
     btnClear.addEventListener('click', () => {
       const n = createNode('sphere', { name: 'Esfera Base' });
@@ -300,91 +300,98 @@ import { getPresets } from './shader-generator.js';
     topActions.appendChild(btnClear);
     container.appendChild(topActions);
 
+    const icon = id => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+    const opLabels = {
+      union: 'Unión',
+      smoothUnion: 'Unión suave',
+      subtraction: 'Resta',
+      smoothSubtraction: 'Resta suave',
+      intersection: 'Intersección',
+      smoothIntersection: 'Intersección suave',
+      xor: 'Exclusión'
+    };
+    const repLabels = { infinite: 'repetida', finite: 'repetida', polar: 'radial' };
+
+    // Cambia la lista de formas (act: toggle | up | down | dup | del) y redibuja
+    function applyNodeAction(act, idx) {
+      const nodes = S.scene.nodes;
+      const node = nodes[idx];
+      if (!node) return;
+      if (act === 'toggle') {
+        node.enabled = !node.enabled;
+      } else if (act === 'up' && idx > 0) {
+        [nodes[idx - 1], nodes[idx]] = [nodes[idx], nodes[idx - 1]];
+      } else if (act === 'down' && idx < nodes.length - 1) {
+        [nodes[idx + 1], nodes[idx]] = [nodes[idx], nodes[idx + 1]];
+      } else if (act === 'dup') {
+        const clone = JSON.parse(JSON.stringify(node));
+        clone.id = 'sdf_' + Math.random().toString(36).substring(2, 8);
+        clone.name = node.name + ' (Copia)';
+        clone.position.x = Number((Number(clone.position.x) + 1.2).toFixed(2));
+        nodes.splice(idx + 1, 0, clone);
+        selectNode(clone.id);
+      } else if (act === 'del') {
+        nodes.splice(idx, 1);
+        if (S.selectedNodeId === node.id) S.selectedNodeId = nodes[nodes.length - 1]?.id || null;
+      }
+      renderLeftPanel();
+      renderInspector();
+      recompileSceneShader();
+    }
+
+    // Acciones sobre la forma seleccionada: una sola barra, así el nombre usa todo el ancho de su fila
+    const selIdx = S.selectedMeshId ? -1 : S.scene.nodes.findIndex(n => n.id === S.selectedNodeId);
+    const last = S.scene.nodes.length - 1;
+    const head = document.createElement('div');
+    head.className = 'list-head';
+    head.innerHTML = `<span class="list-title">En la escena (${S.scene.nodes.length})</span>` + [
+      ['up', 'Subir', selIdx > 0],
+      ['down', 'Bajar', selIdx >= 0 && selIdx < last],
+      ['dup', 'Duplicar', selIdx >= 0],
+      ['del', 'Eliminar', selIdx >= 0]
+    ].map(([act, label, on]) =>
+      `<button class="icon-btn" data-act="${act}" title="${label}" aria-label="${label}" ${on ? '' : 'disabled'}>${icon(act === 'del' ? 'close' : act)}</button>`
+    ).join('');
+    head.addEventListener('click', e => {
+      const btn = e.target.closest('[data-act]');
+      if (btn) applyNodeAction(btn.dataset.act, selIdx);
+    });
+    container.appendChild(head);
+
     const list = document.createElement('div');
     list.className = 'node-list';
 
-    const opLabels = {
-      union: 'Unión',
-      smoothUnion: 'Smooth Unión',
-      subtraction: 'Sustracción',
-      smoothSubtraction: 'Smooth Sustracción',
-      intersection: 'Intersección',
-      smoothIntersection: 'Smooth Intersec.',
-      xor: 'XOR'
-    };
-
     S.scene.nodes.forEach((node, idx) => {
       const item = document.createElement('div');
-      item.className = `node-item ${node.id === S.selectedNodeId ? 'selected' : ''} ${!node.enabled ? 'disabled' : ''}`;
+      item.className = `node-item ${idx === selIdx ? 'selected' : ''} ${!node.enabled ? 'disabled' : ''}`;
 
       const prim = PRIMITIVES[node.type] || PRIMITIVES.sphere;
-      const opBadge = idx === 0
-        ? `<span class="badge badge-op-union">BASE #1</span>`
-        : `<span class="badge badge-op-${node.operation}">${opLabels[node.operation] || node.operation}</span>`;
-
-      const repBadge = (node.domain && node.domain.repMode !== 'none')
-        ? `<span class="badge badge-rep">DOM: ${node.domain.repMode.toUpperCase()}</span>`
-        : '';
+      const meshMissing = node.type === 'mesh' && !MeshStore.get(node.meshId);
+      const kind = node.type === 'mesh' ? 'malla' : prim.name.split(' (')[0];
+      const opIcon = node.operation.replace(/^smooth/, '').toLowerCase();
+      const rep = repLabels[node.domain?.repMode];
+      const toggleLabel = node.enabled ? 'Ocultar' : 'Mostrar';
 
       item.innerHTML = `
         <div class="node-info">
           <div class="node-swatch" style="background: ${escapeHtml(node.colorConfig?.color1 || '#ff3366')}"></div>
           <div class="node-text">
-            <div class="node-name">${idx + 1}. ${escapeHtml(node.name)}</div>
+            <div class="node-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</div>
             <div class="node-badges">
-              ${opBadge}
-              ${node.type === 'mesh'
-                ? (MeshStore.get(node.meshId)
-                  ? '<span class="badge badge-mesh">sdMesh</span>'
-                  : '<span class="badge badge-op-subtraction">MALLA FALTANTE</span>')
-                : `<span class="badge">${prim.funcName}</span>`}
-              ${repBadge}
+              ${idx === 0 ? '<span class="badge">Base</span>' : `${icon('op-' + opIcon)}<span class="badge">${opLabels[node.operation] || node.operation}</span>`}
+              ${meshMissing ? '<span class="badge badge-error">malla faltante</span>' : `<span class="badge">${kind}</span>`}
+              ${rep ? `<span class="badge">${rep}</span>` : ''}
             </div>
           </div>
         </div>
-        <div class="node-actions">
-          <button class="icon-btn" data-act="toggle" title="Activar/Ocultar">${node.enabled ? '👁' : '🚫'}</button>
-          <button class="icon-btn" data-act="up" title="Subir en jerarquía">↑</button>
-          <button class="icon-btn" data-act="down" title="Bajar en jerarquía">↓</button>
-          <button class="icon-btn" data-act="dup" title="Duplicar forma">⧉</button>
-          <button class="icon-btn danger" data-act="del" title="Eliminar">✕</button>
-        </div>
+        <button class="icon-btn" data-act="toggle" title="${toggleLabel}" aria-label="${toggleLabel}">${icon(node.enabled ? 'eye' : 'eye-off')}</button>
       `;
 
       item.addEventListener('click', (e) => {
-        const actBtn = e.target.closest('[data-act]');
-        if (actBtn) {
-          e.stopPropagation();
-          const act = actBtn.dataset.act;
-          if (act === 'toggle') {
-            node.enabled = !node.enabled;
-          } else if (act === 'up' && idx > 0) {
-            const tmp = S.scene.nodes[idx - 1];
-            S.scene.nodes[idx - 1] = S.scene.nodes[idx];
-            S.scene.nodes[idx] = tmp;
-          } else if (act === 'down' && idx < S.scene.nodes.length - 1) {
-            const tmp = S.scene.nodes[idx + 1];
-            S.scene.nodes[idx + 1] = S.scene.nodes[idx];
-            S.scene.nodes[idx] = tmp;
-          } else if (act === 'dup') {
-            const clone = JSON.parse(JSON.stringify(node));
-            clone.id = 'sdf_' + Math.random().toString(36).substring(2, 8);
-            clone.name = node.name + ' (Copia)';
-            clone.position.x = Number((Number(clone.position.x) + 1.2).toFixed(2));
-            S.scene.nodes.splice(idx + 1, 0, clone);
-            selectNode(clone.id);
-          } else if (act === 'del') {
-            S.scene.nodes.splice(idx, 1);
-            if (S.selectedNodeId === node.id) {
-              S.selectedNodeId = S.scene.nodes[S.scene.nodes.length - 1]?.id || null;
-            }
-          }
-          renderLeftPanel();
-          renderInspector();
-          recompileSceneShader();
+        if (e.target.closest('[data-act]')) {
+          applyNodeAction('toggle', idx);
           return;
         }
-
         selectNode(node.id);
         renderLeftPanel();
         renderInspector();
@@ -401,7 +408,7 @@ import { getPresets } from './shader-generator.js';
     const search = document.createElement('input');
     search.type = 'text';
     search.className = 'search-input';
-    search.placeholder = '🔍 Buscar primitiva IQ (ej: torus, cone, deathStar, boxFrame...)';
+    search.placeholder = 'Buscar forma';
     container.appendChild(search);
 
     const source = document.createElement('a');
@@ -425,7 +432,7 @@ import { getPresets } from './shader-generator.js';
       if (meshes.length || !q) {
         const title = document.createElement('div');
         title.className = 'cat-title';
-        title.textContent = `📦 Mallas importadas (${meshes.length})`;
+        title.textContent = `Mallas importadas (${meshes.length})`;
         listWrap.appendChild(title);
         const grid = document.createElement('div');
         grid.className = 'prim-grid';
@@ -433,15 +440,15 @@ import { getPresets } from './shader-generator.js';
           const btn = document.createElement('button');
           btn.className = 'prim-btn';
           const sdfState = mesh.sdf.status === 'ready' ? '' : mesh.sdf.status === 'error' ? ' · error' : ' · generando…';
-          btn.innerHTML = `<span>${escapeHtml(mesh.name)}</span><span class="prim-btn-sub">sdMesh()${sdfState}</span>`;
+          btn.innerHTML = `<span>${escapeHtml(mesh.name)}</span><span class="prim-btn-sub">sdMesh${sdfState}</span>`;
           btn.title = `${mesh.name} — ${mesh.format.toUpperCase()}, ${formatCount(mesh.triangleCount)} triángulos`;
           btn.addEventListener('click', () => addMeshNodeToScene(mesh));
           grid.appendChild(btn);
         });
         const btnImport = document.createElement('button');
         btnImport.className = 'prim-btn';
-        btnImport.innerHTML = '<span>⬆ Importar…</span><span class="prim-btn-sub">GLB · OBJ · STL</span>';
-        btnImport.title = 'Importar una malla (también podés arrastrarla al viewport)';
+        btnImport.innerHTML = '<span>Importar…</span><span class="prim-btn-sub">GLB · OBJ · STL</span>';
+        btnImport.title = 'Importar una malla (también podés arrastrarla al visor)';
         btnImport.addEventListener('click', () => document.getElementById('meshFileInput').click());
         grid.appendChild(btnImport);
         listWrap.appendChild(grid);
@@ -456,7 +463,7 @@ import { getPresets } from './shader-generator.js';
 
         const title = document.createElement('div');
         title.className = 'cat-title';
-        title.textContent = `${cat.icon} ${cat.name} (${matching.length})`;
+        title.textContent = `${cat.name} (${matching.length})`;
         listWrap.appendChild(title);
 
         const grid = document.createElement('div');
@@ -467,9 +474,9 @@ import { getPresets } from './shader-generator.js';
           btn.className = 'prim-btn';
           btn.innerHTML = `
             <span>${prim.name.split(' (')[0]}</span>
-            <span class="prim-btn-sub">${prim.funcName}()</span>
+            <span class="prim-btn-sub">${prim.funcName}</span>
           `;
-          btn.title = `${prim.name} — ${prim.iqName}`;
+          btn.title = `${prim.name}: ${prim.funcName}() · ${prim.iqName}`;
           btn.addEventListener('click', () => {
             const palette = ['#00f5d4', '#ff2a6d', '#ffbe0b', '#4cc9f0', '#c77dff', '#22ee66', '#ff7b00'];
             const randomCol = palette[S.scene.nodes.length % palette.length];
@@ -501,57 +508,57 @@ import { getPresets } from './shader-generator.js';
     const gd = g.globalDomain;
 
     // 1. Raymarching Quality Section
-    container.appendChild(buildSection('Raymarching & Precisión', [
-      buildSliderRow('Detalle (det)', g.det, 0.0001, 0.02, 0.0001, v => { g.det = v; recompileSceneShader(); }),
-      buildSliderRow('Dist. Máx', g.maxdist, 10, 300, 5, v => { g.maxdist = v; recompileSceneShader(); }),
-      buildSliderRow('Pasos (maxsteps)', g.maxsteps, 20, 250, 5, v => { g.maxsteps = Math.round(v); recompileSceneShader(); }),
-      buildSliderRow('Factor Paso (d*)', g.stepFactor, 0.1, 1.0, 0.05, v => { g.stepFactor = v; recompileSceneShader(); })
+    container.appendChild(buildSection('Precisión', [
+      buildSliderRow('Detalle', g.det, 0.0001, 0.02, 0.0001, v => { g.det = v; recompileSceneShader(); }),
+      buildSliderRow('Distancia máxima', g.maxdist, 10, 300, 5, v => { g.maxdist = v; recompileSceneShader(); }),
+      buildSliderRow('Pasos', g.maxsteps, 20, 250, 5, v => { g.maxsteps = Math.round(v); recompileSceneShader(); }),
+      buildSliderRow('Factor de paso', g.stepFactor, 0.1, 1.0, 0.05, v => { g.stepFactor = v; recompileSceneShader(); })
     ]));
 
     // 2. Camera Section
-    container.appendChild(buildSection('Cámara 3D (from / dir)', [
-      buildVec3Row('Posición (from)', g.camera.pos, 0.2, () => recompileSceneShader()),
-      buildSliderRow('Yaw (Giro XZ)', g.camera.yaw, -3.14, 3.14, 0.02, v => { g.camera.yaw = v; recompileSceneShader(); }),
-      buildSliderRow('Pitch (Giro YZ)', g.camera.pitch, -1.5, 1.5, 0.02, v => { g.camera.pitch = v; recompileSceneShader(); }),
-      buildSliderRow('FOV / Zoom', g.camera.fov, 0.3, 2.5, 0.05, v => { g.camera.fov = v; recompileSceneShader(); })
+    container.appendChild(buildSection('Cámara', [
+      buildVec3Row('Posición', g.camera.pos, 0.2, () => recompileSceneShader()),
+      buildSliderRow('Giro horizontal', g.camera.yaw, -3.14, 3.14, 0.02, v => { g.camera.yaw = v; recompileSceneShader(); }),
+      buildSliderRow('Giro vertical', g.camera.pitch, -1.5, 1.5, 0.02, v => { g.camera.pitch = v; recompileSceneShader(); }),
+      buildSliderRow('Zoom', g.camera.fov, 0.3, 2.5, 0.05, v => { g.camera.fov = v; recompileSceneShader(); })
     ]));
 
     // 3. Global Domain Subdivision
-    container.appendChild(buildSection('Dominio Maestro Global', [
-      buildCheckboxRow('Rotar Dominio con time', gd.rotateWithTime, v => { gd.rotateWithTime = v; renderLeftPanel(); recompileSceneShader(); }),
+    container.appendChild(buildSection('Espacio global', [
+      buildCheckboxRow('Girar con el tiempo', gd.rotateWithTime, v => { gd.rotateWithTime = v; renderLeftPanel(); recompileSceneShader(); }),
       ...(gd.rotateWithTime ? [
-        buildSliderRow('Vel. XZ (time*)', gd.rotSpeedXZ, -2.0, 2.0, 0.05, v => { gd.rotSpeedXZ = v; recompileSceneShader(); }),
-        buildSliderRow('Vel. XY (time*)', gd.rotSpeedXY, -2.0, 2.0, 0.05, v => { gd.rotSpeedXY = v; recompileSceneShader(); })
+        buildSliderRow('Velocidad XZ', gd.rotSpeedXZ, -2.0, 2.0, 0.05, v => { gd.rotSpeedXZ = v; recompileSceneShader(); }),
+        buildSliderRow('Velocidad XY', gd.rotSpeedXY, -2.0, 2.0, 0.05, v => { gd.rotSpeedXY = v; recompileSceneShader(); })
       ] : []),
-      buildCheckboxRow('Simetría Global X (abs(p.x))', gd.symX, v => { gd.symX = v; recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Global Y (abs(p.y))', gd.symY, v => { gd.symY = v; recompileSceneShader(); }),
-      buildCheckboxRow('Simetría Global Z (abs(p.z))', gd.symZ, v => { gd.symZ = v; recompileSceneShader(); }),
-      buildSelectRow('Repetición Global', gd.repMode, [
+      buildCheckboxRow('Simetría en X', gd.symX, v => { gd.symX = v; recompileSceneShader(); }),
+      buildCheckboxRow('Simetría en Y', gd.symY, v => { gd.symY = v; recompileSceneShader(); }),
+      buildCheckboxRow('Simetría en Z', gd.symZ, v => { gd.symZ = v; recompileSceneShader(); }),
+      buildSelectRow('Repetición', gd.repMode, [
         { value: 'none', label: 'Ninguna' },
-        { value: 'infinite', label: 'Infinita (mod global)' },
-        { value: 'polar', label: 'Polar (opRepPolar XZ)' }
+        { value: 'infinite', label: 'Infinita' },
+        { value: 'polar', label: 'Radial' }
       ], v => { gd.repMode = v; renderLeftPanel(); recompileSceneShader(); }),
       ...(gd.repMode === 'infinite' ? [
-        buildVec3Row('Celda (ms)', gd.ms, 0.5, () => recompileSceneShader())
+        buildVec3Row('Tamaño de celda', gd.ms, 0.5, () => recompileSceneShader())
       ] : []),
       ...(gd.repMode === 'polar' ? [
-        buildSliderRow('Sectores Polares', gd.polarCount, 2, 24, 1, v => { gd.polarCount = v; recompileSceneShader(); })
+        buildSliderRow('Sectores', gd.polarCount, 2, 24, 1, v => { gd.polarCount = v; recompileSceneShader(); })
       ] : [])
     ]));
 
     // 4. Lighting & Background
-    container.appendChild(buildSection('Iluminación (shade) y Fondo', [
-      buildVec3Row('Dirección Luz', g.lightDir, 0.1, () => recompileSceneShader()),
+    container.appendChild(buildSection('Luz y fondo', [
+      buildVec3Row('Dirección de la luz', g.lightDir, 0.1, () => recompileSceneShader()),
       // Blender muestra el color en sRGB; sin esto las sombras salen más duras y oscuras
       buildCheckboxRow('Salida sRGB (como Blender)', !!g.srgbOutput, v => { g.srgbOutput = v; recompileSceneShader(); }),
-      buildSliderRow('Ambiente (amb)', g.ambient, 0.0, 0.6, 0.02, v => { g.ambient = v; recompileSceneShader(); }),
-      buildSliderRow('Brillo Especular', g.specIntensity, 0.0, 2.0, 0.05, v => { g.specIntensity = v; recompileSceneShader(); }),
-      buildSliderRow('Exponente Spec', g.specPower, 2.0, 128.0, 1.0, v => { g.specPower = v; recompileSceneShader(); }),
-      buildColorRow('Color Fondo', g.bgColor, v => { g.bgColor = v; recompileSceneShader(); }),
-      buildSelectRow('Estilo Fondo', g.bgStyle, [
-        { value: 'solid', label: 'Color Sólido' },
-        { value: 'gradient', label: 'Gradiente Estudio' },
-        { value: 'scanlines', label: 'Scanlines (mod gl_FragCoord.y)' }
+      buildSliderRow('Luz ambiente', g.ambient, 0.0, 0.6, 0.02, v => { g.ambient = v; recompileSceneShader(); }),
+      buildSliderRow('Brillo', g.specIntensity, 0.0, 2.0, 0.05, v => { g.specIntensity = v; recompileSceneShader(); }),
+      buildSliderRow('Dureza del brillo', g.specPower, 2.0, 128.0, 1.0, v => { g.specPower = v; recompileSceneShader(); }),
+      buildColorRow('Color de fondo', g.bgColor, v => { g.bgColor = v; recompileSceneShader(); }),
+      buildSelectRow('Fondo', g.bgStyle, [
+        { value: 'solid', label: 'Sólido' },
+        { value: 'gradient', label: 'Degradado' },
+        { value: 'scanlines', label: 'Líneas de barrido' }
       ], v => { g.bgStyle = v; recompileSceneShader(); })
     ]));
   }

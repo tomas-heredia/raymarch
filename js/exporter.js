@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Standalone HTML Exporter ("OUTPUT" Button)
+// Isocero — Standalone HTML Exporter ("OUTPUT" Button)
 // Exports a single self-contained HTML file with ONLY the final SDF render.
 // WebGL2. The data of each imported mesh used by the shader is embedded in base64: SDF grid
 // (3D R32F, uMeshSdf_<id>), exact BVH data (2D RGBA32F, uMeshData_<id>) and color texture

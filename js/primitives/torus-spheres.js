@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Primitivas: Toroides y Esferas Cortadas
+// Isocero — Primitivas: Toroides y Esferas Cortadas
 // Referencia: https://iquilezles.org/articles/distfunctions/
 // Para agregar una primitiva: ver la receta en CLAUDE.md (sección Primitives).
 // El GLSL de cada una está en glsl/primitives/torus-spheres.glsl (bloque "// @key").

@@ -190,11 +190,11 @@
     inp.value = String(Number(inp.min) + (Number(inp.max) - Number(inp.min)) * 0.37); fire(inp, 'input'); await settle();
   });
   await step('Inspector: posición XYZ', async () => {
-    const inp = row('Posición (XYZ)').querySelectorAll('input')[1];
+    const inp = row('Posición').querySelectorAll('input')[1];
     inp.value = '1.25'; fire(inp, 'input'); await settle();
   });
   await step('Inspector: operación CSG', async () => {
-    const sel = row('Operación CSG').querySelector('select');
+    const sel = row('Operación').querySelector('select');
     sel.value = [...sel.options].map(o => o.value).find(v => v !== sel.value); fire(sel, 'change'); await settle();
   });
   await step('Inspector: modificadores y dominio (checkboxes)', async () => {
@@ -208,10 +208,10 @@
   await step('Jerarquía: duplicar, subir, bajar, ocultar', async () => {
     const n0 = W.SDFApp.getScene().nodes.length;
     const item = () => $$('.node-item.selected')[0];
-    item().querySelector('[data-act="dup"]').click(); await settle();
+    $('.list-head [data-act="dup"]').click(); await settle();
     assert(W.SDFApp.getScene().nodes.length === n0 + 1, 'no se duplicó');
-    item().querySelector('[data-act="up"]').click(); await settle();
-    item().querySelector('[data-act="down"]').click(); await settle();
+    $('.list-head [data-act="up"]').click(); await settle();
+    $('.list-head [data-act="down"]').click(); await settle();
     item().querySelector('[data-act="toggle"]').click(); await settle();
   });
 
@@ -290,7 +290,7 @@
   // ---------- globales ----------
   await step('Globales: ambiente y sRGB', async () => {
     tab('globals'); await settle();
-    setRange('Ambiente (amb)', 0.3); await settle();
+    setRange('Luz ambiente', 0.3); await settle();
     tab('hierarchy'); await settle();
   });
 

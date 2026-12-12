@@ -459,7 +459,7 @@ import SDFBaker from './sdf-baker.js';
   export function smallMeshDetWarning(size) {
     const det = Number(S.scene.globals.det) || 0.001;
     if (!(size > 0) || det <= size * DET_MAX_FRACTION) return null;
-    return `Objeto chico (${fmtLen(size)}) para "Detalle (det)" = ${det}: se pierden aristas y detalle. ` +
+    return `Objeto chico (${fmtLen(size)}) para "Detalle" = ${det}: se pierden aristas y detalle. ` +
       `Usá "Normalizar a 2", o bajá det (Global) a ${Number((size * DET_MAX_FRACTION).toPrecision(1))} o menos.`;
   }
 
@@ -470,7 +470,7 @@ import SDFBaker from './sdf-baker.js';
     ['Triangulá', 'OBJ: marcá "Triangulated Mesh" (o agregá el modificador Triangulate). Las caras cóncavas de más de 4 lados se rompen al importarlas.'],
     ['Uní las piezas que se cruzan', 'Boolean Union o Voxel Remesh, si vas a usar resta, unión suave o la red neuronal: el adentro/afuera supone una sola superficie cerrada.'],
     ['Shape keys y esqueleto', 'Se importa la forma base: aplicá las shape keys y la pose del Armature antes de exportar.'],
-    ['Objetos chicos', 'Blender exporta en metros (una taza mide 0,1). Usá "Normalizar a 2" en el nodo; si no, "Detalle (det)" es grueso y se pierden aristas.'],
+    ['Objetos chicos', 'Blender exporta en metros (una taza mide 0,1). Usá "Normalizar a 2" en el nodo; si no, "Detalle" es grueso y se pierden aristas.'],
     ['Formato', 'Preferí GLB (binario). STL no guarda normales ni materiales.'],
     ['GLSL completo', `Exacto hasta ${formatCount(FULL_GLSL_MAX_CLUSTER_TRIANGLES)} triángulos (malla cerrada; en Shadertoy unos 3.000, según el tope de arrays); más que eso va como red neuronal (aproximada).`]
   ];
@@ -525,14 +525,14 @@ import SDFBaker from './sdf-baker.js';
   }
 
   export function sdfBadgeHtml(mesh) {
-    const nn = mesh.neural.status === 'ready' ? `<span class="badge badge-op-union" title="Red neuronal entrenada${mesh.view === 'neural' ? ' (el editor la está mostrando)' : ''}">RED${mesh.view === 'neural' ? ' 👁' : ''}</span>` : '';
+    const nn = mesh.neural.status === 'ready' ? `<span class="badge badge-op-union" title="Red neuronal entrenada${mesh.view === 'neural' ? ' (el editor la está mostrando)' : ''}">red${mesh.view === 'neural' ? ' (en uso)' : ''}</span>` : '';
     return sdfGridBadgeHtml(mesh) + nn;
   }
 
   function sdfGridBadgeHtml(mesh) {
     const s = mesh.sdf;
     if (s.status === 'ready') return `<span class="badge badge-op-union">SDF ${s.dims.join('×')}</span>`;
-    if (s.status === 'error') return '<span class="badge badge-op-subtraction">SDF ERROR</span>';
+    if (s.status === 'error') return '<span class="badge badge-error">error en el SDF</span>';
     return `<span class="badge badge-rep">SDF <span data-sdf-progress-text="${mesh.id}">${Math.round((s.progress || 0) * 100)}%</span></span>`;
   }
 

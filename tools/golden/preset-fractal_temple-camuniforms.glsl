@@ -7,7 +7,7 @@ uniform vec2 resolution;
 uniform sampler2D backbuffer;
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 

@@ -6,7 +6,7 @@ uniform float time;
 uniform vec2 resolution;
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 

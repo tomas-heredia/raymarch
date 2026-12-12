@@ -7,7 +7,7 @@
 #define ZERO min(iFrame, 0)
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 

@@ -31,7 +31,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     if (meshes.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'mesh-empty';
-      empty.textContent = 'Arrastrá un GLB, OBJ o STL al viewport, o usá "Importar malla".';
+      empty.textContent = 'Arrastrá un GLB, OBJ o STL al visor, o usá "Importar malla".';
       wrap.appendChild(empty);
       return wrap;
     }
@@ -54,9 +54,9 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
           </div>
         </div>
         <div class="node-actions">
-          <button class="icon-btn" data-act="add" title="Agregar a la escena como forma (sdMesh)">➕</button>
-          <button class="icon-btn" data-act="frame" title="Encuadrar cámara en el bounding box">🎯</button>
-          <button class="icon-btn danger" data-act="del" title="Quitar malla">✕</button>
+          <button class="icon-btn" data-act="add" title="Agregar a la escena como forma" aria-label="Agregar a la escena"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" data-act="frame" title="Encuadrar la cámara" aria-label="Encuadrar"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
+          <button class="icon-btn danger" data-act="del" title="Quitar malla" aria-label="Quitar malla"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       `;
       item.addEventListener('click', e => {
@@ -81,7 +81,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
   export function renderMeshInspector(container, mesh) {
     const note = document.createElement('div');
     note.className = 'mesh-note';
-    note.textContent = 'Su SDF se genera en segundo plano. Para verla en el render, agregala a la escena como forma (➕): se combina con el resto por CSG.';
+    note.textContent = 'Su SDF se genera en segundo plano. Para verla en el render, agregala a la escena como forma: se combina con las demás.';
     container.appendChild(note);
 
     const warnings = [...mesh.warnings];
@@ -91,11 +91,11 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     const warnEls = warnings.map(w => {
       const el = document.createElement('div');
       el.className = 'mesh-warning';
-      el.textContent = `⚠ ${w}`;
+      el.textContent = `${w}`;
       return el;
     });
 
-    container.appendChild(buildSection('1. Malla Importada', [
+    container.appendChild(buildSection('Archivo', [
       buildTextRow('Nombre', mesh.name, v => { mesh.name = v; renderLeftPanel(); }),
       buildInfoRow('Formato', `${mesh.format.toUpperCase()} · ${formatBytes(mesh.fileSize)}`),
       buildInfoRow('Piezas', formatCount(mesh.meshCount)),
@@ -104,15 +104,15 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     ]));
 
     const b = mesh.bbox;
-    container.appendChild(buildSection('2. Bounding Box (editor, Y arriba)', [
+    container.appendChild(buildSection('Dimensiones', [
       buildInfoRow('Mínimo', fmtVec(b.min)),
       buildInfoRow('Máximo', fmtVec(b.max)),
       buildInfoRow('Tamaño', fmtVec(b.size)),
       buildInfoRow('Centro', fmtVec(b.center))
     ]));
 
-    container.appendChild(buildSection('3. Orientación', [
-      buildSelectRow('Eje arriba del archivo', mesh.upAxis, [
+    container.appendChild(buildSection('Orientación', [
+      buildSelectRow('Eje vertical', mesh.upAxis, [
         { value: 'y', label: 'Y (sin conversión) — GLB / OBJ de Blender' },
         { value: 'z', label: 'Z → convertir a Y — STL de Blender' }
       ], v => MeshStore.setUpAxis(mesh.id, v)) // onChange regenera el SDF y re-renderiza
@@ -140,11 +140,11 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
         ], v => MeshStore.setShading(mesh.id, v)),
         ...(mesh.colors ? [buildSelectRow('Color', mesh.colorMode, [
           { value: 'file', label: 'Del archivo (materiales / vértices)' },
-          { value: 'node', label: 'Del nodo (Color Principal)' }
+          { value: 'node', label: 'De la forma (color principal)' }
         ], v => MeshStore.setColorMode(mesh.id, v))] : []),
         ...(mesh.texture ? [
           buildInfoRow('Textura', `${mesh.texture.width} × ${mesh.texture.height}${mesh.texture.layers > 1 ? ` · ${mesh.texture.layers} capas` : ''}`),
-          buildSelectRow('Textura en "⬇ GLSL completo"', String(mesh.textureExport), [
+          buildSelectRow('Textura al exportar', String(mesh.textureExport), [
             { value: '0', label: 'No: colores muestreados en los vértices' },
             { value: '16', label: 'Reducida a 16 × 16 por capa (~+1 s de compilación por capa)' },
             { value: '32', label: 'Reducida a 32 × 32 por capa (~+4 s por capa)' },
@@ -162,7 +162,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
         if (!exactGpu) {
           const warn = document.createElement('div');
           warn.className = 'mesh-warning';
-          warn.textContent = `⚠ Los datos exactos (textura de ${ex.width} × ${ex.height}) superan lo que acepta esta GPU (${Renderer.getMaxTextureSize()} de lado, o no hubo memoria): el editor muestra la grilla 3D. Subí su resolución para más detalle.`;
+          warn.textContent = `Los datos exactos (textura de ${ex.width} × ${ex.height}) superan lo que acepta esta GPU (${Renderer.getMaxTextureSize()} de lado, o no hubo memoria): el editor muestra la grilla 3D. Subí su resolución para más detalle.`;
           sdfRows.push(warn);
         }
         // Agujeros: con closeHoles el horneado los rellena (ex.holes); la opción solo aparece si hubo
@@ -178,8 +178,8 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
           const warn = document.createElement('div');
           warn.className = 'mesh-warning';
           warn.textContent = ex.openEdges
-            ? `⚠ La malla no es cerrada (${formatCount(ex.openEdges)} aristas abiertas, ${formatCount(ex.nonManifoldEdges)} no-manifold): el signo puede fallar cerca de los agujeros.${mesh.closeHoles ? '' : ' Activá "Cerrar agujeros".'}`
-            : `⚠ ${formatCount(ex.nonManifoldEdges)} aristas no-manifold (compartidas por más de 2 caras): el signo puede fallar justo ahí.`;
+            ? `La malla no es cerrada (${formatCount(ex.openEdges)} aristas abiertas, ${formatCount(ex.nonManifoldEdges)} no-manifold): el signo puede fallar cerca de los agujeros.${mesh.closeHoles ? '' : ' Activá "Cerrar agujeros".'}`
+            : `${formatCount(ex.nonManifoldEdges)} aristas no-manifold (compartidas por más de 2 caras): el signo puede fallar justo ahí.`;
           sdfRows.push(warn);
         }
       } else {
@@ -188,7 +188,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     } else if (s.status === 'error') {
       const err = document.createElement('div');
       err.className = 'mesh-warning';
-      err.textContent = `⚠ Error al generar: ${s.error}`;
+      err.textContent = `Error al generar: ${s.error}`;
       sdfRows.push(err);
     } else {
       const pct = Math.round((s.progress || 0) * 100);
@@ -198,13 +198,13 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       sdfRows.push(buildInfoRow('Estado', 'Generando en segundo plano…'), bar);
     }
     sdfRows.push(
-      buildSelectRow('Resolución (eje mayor)', String(mesh.sdfResolution),
+      buildSelectRow('Resolución', String(mesh.sdfResolution),
         MeshStore.SDF_RESOLUTIONS.map(r => ({ value: String(r), label: `${r} vóxeles` })),
         v => MeshStore.setSdfResolution(mesh.id, Number(v))) // onChange regenera
     );
     const btnRebake = document.createElement('button');
     btnRebake.className = 'btn';
-    btnRebake.textContent = '↻ Regenerar SDF';
+    btnRebake.textContent = 'Regenerar SDF';
     btnRebake.addEventListener('click', () => MeshStore.setSdf(mesh.id, { status: 'idle', progress: 0 }));
     sdfRows.push(btnRebake);
     if (s.status === 'ready' && s.symmetric) {
@@ -214,9 +214,9 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       const on = !!symmetryForExport(mesh);
       sdfRows.push(
         buildInfoRow('Simetría', `${desc} · ${formatCount(sym.keptTriangles)} de ${formatCount(sym.totalTriangles)} triángulos`),
-        buildInfoRow('Error de la simetría', exact ? 'ninguno (malla simétrica)' : `máx. ${(100 * sym.maxErr / sym.size).toFixed(2)} % · medio ${(100 * sym.meanErr / sym.size).toFixed(3)} % del tamaño`),
-        ...(mesh.colorMode === 'file' && sym.colorErr !== null ? [buildInfoRow('Colores con simetría', sym.colorErr <= SYMMETRY_COLOR_MAX ? 'iguales (simétricos)' : `distintos: hasta ${Math.round(sym.colorErr * 255)}/255 por canal`)] : []),
-        buildCheckboxRow('Usar simetría en "⬇ GLSL completo" (menos código)', on, v => MeshStore.setSymmetryExport(mesh.id, v ? 'on' : 'off'))
+        buildInfoRow('Desvío', exact ? 'ninguno (malla simétrica)' : `máx. ${(100 * sym.maxErr / sym.size).toFixed(2)} % · medio ${(100 * sym.meanErr / sym.size).toFixed(3)} % del tamaño`),
+        ...(mesh.colorMode === 'file' && sym.colorErr !== null ? [buildInfoRow('Colores', sym.colorErr <= SYMMETRY_COLOR_MAX ? 'iguales (simétricos)' : `distintos: hasta ${Math.round(sym.colorErr * 255)}/255 por canal`)] : []),
+        buildCheckboxRow('Usar simetría en "GLSL completo" (menos código)', on, v => MeshStore.setSymmetryExport(mesh.id, v ? 'on' : 'off'))
       );
       const sh = document.createElement('div');
       sh.className = 'mesh-hint';
@@ -230,7 +230,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       const blocked = mesh.shading === 'file' || mesh.colorMode === 'file';
       sdfRows.push(
         buildInfoRow('Piezas repetidas', `${inst.list.length} copias de ${inst.prototypes} piezas · ${formatCount(inst.uniqueTriangles)} de ${formatCount(inst.totalTriangles)} triángulos`),
-        buildCheckboxRow('Usar copias en "⬇ GLSL completo" (cada pieza una sola vez)', mesh.instanceExport !== 'off', v => MeshStore.setInstanceExport(mesh.id, v ? 'auto' : 'off'))
+        buildCheckboxRow('Usar copias en "GLSL completo" (cada pieza una sola vez)', mesh.instanceExport !== 'off', v => MeshStore.setInstanceExport(mesh.id, v ? 'auto' : 'off'))
       );
       const ih = document.createElement('div');
       ih.className = 'mesh-hint';
@@ -243,8 +243,8 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     const btnMeasure = document.createElement('button');
     btnMeasure.className = 'btn';
     btnMeasure.disabled = S.measuringCompile;
-    btnMeasure.textContent = S.measuringCompile ? '⏱ Compilando…' : '⏱ Medir compilación del GLSL completo';
-    btnMeasure.title = `Compila el "⬇ GLSL completo" de la escena (${FullGLSL.FULL_GLSL_TARGETS[S.fullGLSLTarget].label}) como lo hace el destino, y mide cuánto tarda en esta máquina (no descarga nada)`;
+    btnMeasure.textContent = S.measuringCompile ? 'Compilando…' : 'Medir compilación del GLSL completo';
+    btnMeasure.title = `Compila el "GLSL completo" de la escena (${FullGLSL.FULL_GLSL_TARGETS[S.fullGLSLTarget].label}) como lo hace el destino, y mide cuánto tarda en esta máquina (no descarga nada)`;
     btnMeasure.addEventListener('click', measureFullGLSLCompile);
     sdfRows.push(btnMeasure);
     if (S.lastCompileMeasure) {
@@ -255,7 +255,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     hint.className = 'mesh-hint';
     hint.textContent = 'Vista exacta: distancia exacta a los triángulos cerca de la superficie; la grilla solo acelera de lejos (su resolución no cambia la calidad). El signo supone una malla cerrada.';
     sdfRows.push(hint);
-    container.appendChild(buildSection('4. SDF (exacto + grilla 3D)', sdfRows));
+    container.appendChild(buildSection('Campo de distancia', sdfRows));
 
     // 5. Red neuronal (SIREN) para exportar a GLSL puro sin límite de triángulos
     const nn = mesh.neural;
@@ -268,10 +268,10 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     // Shadertoy: más de 2048 triángulos también va exacta si sus tablas entran en el tope de arrays
     const arrayCost = closedMesh && S.fullGLSLTarget === 'shadertoy' ? clusterArrayCost(clusterMesh) : Infinity;
     nnIntro.textContent = mesh.triangleCount > exactMax && arrayCost <= ARRAY_BUDGET
-      ? `"⬇ GLSL completo" (Shadertoy) exporta esta malla con sus ${formatCount(mesh.triangleCount)} triángulos exactos: sus tablas ocupan ${formatCount(arrayCost)} de ${formatCount(ARRAY_BUDGET)} vec4. En GLSL ES 1.00 el máximo es ${formatCount(exactMax)}; más que eso va como red neuronal (aproximada).`
+      ? `"GLSL completo" (Shadertoy) exporta esta malla con sus ${formatCount(mesh.triangleCount)} triángulos exactos: sus tablas ocupan ${formatCount(arrayCost)} de ${formatCount(ARRAY_BUDGET)} vec4. En GLSL ES 1.00 el máximo es ${formatCount(exactMax)}; más que eso va como red neuronal (aproximada).`
       : mesh.triangleCount > exactMax
-      ? `Para "⬇ GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra exacta (máx. ${formatCount(exactMax)}), pero sí como red neuronal (aproximada).`
-      : `"⬇ GLSL completo" exporta esta malla con sus triángulos exactos (entra en el máximo de ${formatCount(exactMax)}). La red solo hace falta para mallas más grandes: es aproximada.`;
+      ? `Para "GLSL completo": con ${formatCount(mesh.triangleCount)} triángulos esta malla no entra exacta (máx. ${formatCount(exactMax)}), pero sí como red neuronal (aproximada).`
+      : `"GLSL completo" exporta esta malla con sus triángulos exactos (entra en el máximo de ${formatCount(exactMax)}). La red solo hace falta para mallas más grandes: es aproximada.`;
     nnRows.push(nnIntro);
     nnRows.push(buildSelectRow('Calidad', mesh.neuralQuality,
       Object.entries(MeshStore.NEURAL_QUALITIES).map(([value, q]) => ({ value, label: q.label })),
@@ -300,7 +300,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
         if (m.signErrPct > 1) {
           const warn = document.createElement('div');
           warn.className = 'mesh-warning';
-          warn.textContent = '⚠ Bastantes errores de signo: probá una calidad más alta (o la malla no es cerrada).';
+          warn.textContent = 'Bastantes errores de signo: probá una calidad más alta (o la malla no es cerrada).';
           nnRows.push(warn);
         }
         nnRows.push(buildSelectRow('Ver en el editor', mesh.view, [
@@ -311,22 +311,22 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       } else if (nn.status === 'error') {
         const err = document.createElement('div');
         err.className = 'mesh-warning';
-        err.textContent = `⚠ Error al entrenar: ${nn.error}`;
+        err.textContent = `Error al entrenar: ${nn.error}`;
         nnRows.push(err);
       }
       const q = MeshStore.NEURAL_QUALITIES[mesh.neuralQuality];
       const btnTrain = document.createElement('button');
       btnTrain.className = nn.status === 'ready' ? 'btn' : 'btn btn-primary';
-      btnTrain.textContent = `${nn.status === 'ready' ? '↻ Reentrenar' : '🧠 Entrenar'} (${q.label.split(' (')[0]}, ~${Math.round(4 + q.iterations * q.width * q.width / 300000)} s)`;
+      btnTrain.textContent = `${nn.status === 'ready' ? 'Reentrenar' : 'Entrenar'} (${q.label.split(' (')[0]}, ~${Math.round(4 + q.iterations * q.width * q.width / 300000)} s)`;
       btnTrain.addEventListener('click', () => startNeuralTraining(mesh.id));
       nnRows.push(btnTrain);
     }
-    container.appendChild(buildSection('5. Red neuronal (GLSL puro)', nnRows));
+    container.appendChild(buildSection('Red neuronal', nnRows));
 
     const usedBy = S.scene.nodes.filter(n => n.type === 'mesh' && n.meshId === mesh.id).length;
     const btnAdd = document.createElement('button');
     btnAdd.className = 'btn btn-primary mesh-add-btn';
-    btnAdd.textContent = usedBy ? `➕ Agregar otra vez a la escena (ya en ${usedBy})` : '➕ Agregar a la escena como forma';
+    btnAdd.textContent = usedBy ? `Agregar otra vez a la escena (ya en ${usedBy})` : 'Agregar a la escena como forma';
     btnAdd.addEventListener('click', () => addMeshNodeToScene(mesh));
     container.appendChild(btnAdd);
 
@@ -334,8 +334,8 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     actions.className = 'mesh-actions';
     const btnFrame = document.createElement('button');
     btnFrame.className = 'btn btn-primary';
-    btnFrame.textContent = '🎯 Encuadrar';
-    btnFrame.title = 'Mover la cámara para ver todo el bounding box';
+    btnFrame.textContent = 'Encuadrar';
+    btnFrame.title = 'Mover la cámara para ver todo la malla';
     btnFrame.addEventListener('click', () => frameMesh(mesh));
     const btnRemove = document.createElement('button');
     btnRemove.className = 'btn';

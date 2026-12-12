@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Main 3D Editor Application Controller
+// Isocero — Main 3D Editor Application Controller
 // Estado de la escena, arranque, recompilación del shader y avisos. El resto de la
 // interfaz está en los app-*.js (ver app-core.js).
 // ============================================================================
@@ -148,8 +148,8 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
       if (dot) dot.classList.remove('error');
       if (statusTxt) {
         statusTxt.textContent = manualEditMode
-          ? 'Compilado OK (Edición Manual)'
-          : `Shader Maestro OK (${scene.nodes.filter(n => n.enabled).length} SDFs activos)`;
+          ? 'Compilado OK (edición a mano)'
+          : 'Compilado OK';
       }
     }
 
@@ -195,7 +195,7 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
     const camEl = document.getElementById('hudCamera');
     if (!camEl) return;
     const c = scene.globals.camera;
-    camEl.textContent = `Cam: (${c.pos.x.toFixed(1)}, ${c.pos.y.toFixed(1)}, ${c.pos.z.toFixed(1)})`;
+    camEl.textContent = `Cámara (${c.pos.x.toFixed(1)}, ${c.pos.y.toFixed(1)}, ${c.pos.z.toFixed(1)})`;
   }
 
 

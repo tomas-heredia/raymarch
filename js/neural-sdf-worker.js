@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Web Worker: malla -> red neuronal (SIREN) que aproxima su SDF
+// Isocero — Web Worker: malla -> red neuronal (SIREN) que aproxima su SDF
 //
 // La red se exporta como GLSL puro (sin texturas): ver generateMeshNeuralFunction en
 // shader-generator.js. Backpropagation y Adam escritos a mano (sin dependencias nuevas);
