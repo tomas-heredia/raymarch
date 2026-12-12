@@ -20,7 +20,7 @@
   <h1>Prueba de la interfaz (ui-smoke)</h1>
   <div class="muted">Abre el editor en el iframe y lo recorre: presets, catálogo, inspector, jerarquía,
   deshacer/rehacer, mallas (chef_hat.obj y textura.glb), inspector de malla, globales, "GLSL completo"
-  (WebGL1 y Shadertoy), OUTPUT, guardar/abrir proyecto y edición manual. Cada paso deja la huella del
+  (WebGL1 y Shadertoy), OUTPUT, guardar/abrir proyecto edición manual y uso con teclado. Cada paso deja la huella del
   shader generado (ids de malla normalizados) para comparar antes y después de un refactor.
   Servir por HTTP: <code>php -S 127.0.0.1:8765</code> → <code>/tools/ui-smoke.html</code>.
   Resultado también en <code>window.smokeResult</code>. Las huellas se comparan con
@@ -181,7 +181,13 @@
       for (let i = 3; i < px.length; i += 400) if (px[i]) return true;
       return false;
     }).length;
-    await waitFor(() => $$('.prim-thumb canvas').length === total, 20000, 'las miniaturas');
+    const warns = [], warn = W.console.warn;
+    W.console.warn = (...a) => { warns.push(a.join(' ')); warn.apply(W.console, a); };
+    const count = () => $$('.prim-thumb canvas').length;
+    await waitFor(() => count() === total, 20000, 'las miniaturas').catch(e => {
+      throw new Error(`${e.message}: ${count()} de ${total}, oculta: ${D.hidden}. ${warns.join(' | ')}`);
+    });
+    W.console.warn = warn;
     assert(drawn() === total, `hay ${total - drawn()} miniaturas vacías`);
     const inp = $('.search-input');
     for (const q of ['toroide', 'torus', 'sdtorus']) {
@@ -392,6 +398,93 @@
     const d = await lastDownload(n);
     assert(/float sdMesh_mesh_/.test(d.text), 'el export no lleva la malla');
     return fingerprint(normalize(d.text));
+  });
+
+  // ---------- teclado ----------
+  // Teclas simuladas sobre el elemento enfocado. Cada paso vuelve al preset inicial para que su huella
+  // no dependa de los nombres al azar de las copias.
+  const press = (key, opts = {}) => {
+    const e = new W.KeyboardEvent('keydown', { key, code: key === ' ' ? 'Space' : '', bubbles: true, cancelable: true, ...opts });
+    (D.activeElement || D.body).dispatchEvent(e);
+    return e;
+  };
+  const resetScene = async () => { presetSel.value = 'base_user'; fire(presetSel, 'change'); tab('hierarchy'); await settle(); };
+  const nodes = () => W.SDFApp.getScene().nodes;
+  const focusedItem = () => D.activeElement.closest('[data-item]')?.dataset.item;
+
+  await step('Teclado: pestañas y lista de formas', async () => {
+    await resetScene();
+    $('#tabHierarchy').focus();
+    press('ArrowRight');
+    assert(D.activeElement.id === 'tabCatalog' && $('.prim-grid'), '→ no abre el catálogo');
+    press('End'); assert(D.activeElement.id === 'tabGlobals', 'Fin no va a la última pestaña');
+    press('Home'); assert($('.scene-list'), 'Inicio no vuelve a Formas');
+    const [a, b] = nodes().map(n => n.id);
+    $('.scene-list .node-info').focus();
+    press('ArrowDown'); assert(focusedItem() === b && $('.scene-list .selected').dataset.item === b, '↓ no elige la segunda');
+    press('ArrowUp', { altKey: true }); assert(nodes()[0].id === b && focusedItem() === b, 'Alt+↑ no la sube con el foco');
+    press('ArrowDown', { altKey: true }); assert(nodes()[0].id === a, 'Alt+↓ no la baja');
+    press('d', { ctrlKey: true }); assert(nodes().length === 3 && focusedItem() === nodes()[2].id, 'Ctrl+D no duplica');
+    press('Delete'); assert(nodes().length === 2 && focusedItem() === nodes()[1].id, 'Supr no elimina o pierde el foco');
+    $('#btnPlayPause').focus(); press('Delete'); assert(nodes().length === 2, 'Supr borró con el foco en otro control');
+    await resetScene();
+  });
+
+  await step('Teclado: el foco sobrevive al redibujado', async () => {
+    const body = $('#inspectorBody');
+    const focusRow = (label, sel) => { const el = row(label).querySelector(sel); el.focus(); return el; };
+    const inRow = label => D.activeElement.closest('.control-row, .checkbox-row')?.textContent.includes(label);
+    const op = focusRow('Operación', 'select'); op.value = 'union'; fire(op, 'change');
+    assert(inRow('Operación') && !op.isConnected, 'se perdió el foco al cambiar la operación');
+    for (const name of ['Torcer', 'Curvar']) {
+      const cb = $$('.checkbox-row').find(x => x.textContent.trim() === name).querySelector('input');
+      cb.focus(); const top = body.scrollTop;
+      cb.checked = true; fire(cb, 'change');
+      assert(inRow(name) && D.activeElement.type === 'checkbox', `se perdió el foco al tildar ${name}`);
+      assert(Math.abs(body.scrollTop - top) < 2, 'el panel saltó de lugar');
+    }
+    $('.list-head [data-act="up"]').focus(); $('.list-head [data-act="up"]').click();
+    assert(D.activeElement.matches('.selected .node-info'), 'al quedar deshabilitado Subir, el foco no pasó a la forma');
+    await resetScene();
+  });
+
+  await step('Teclado: atajos', async () => {
+    const pressed = id => $(id).getAttribute('aria-pressed') === 'true';
+    row('Suavizado (k)').querySelector('input[type=range]').focus();
+    press('r'); assert(pressed('#btnToolRotate'), 'R no anda con el foco en un slider');
+    press('G'); assert(pressed('#btnToolMove'), 'G no anda con mayúsculas');
+    const name = row('Nombre').querySelector('input'); name.focus();
+    press('s'); assert(pressed('#btnToolMove'), 'S cambió la herramienta mientras se escribía');
+    assert(!press('z', { ctrlKey: true }).defaultPrevented, 'Ctrl+Z no quedó para el campo de texto');
+    const n = downloads.length;
+    assert(press('s', { ctrlKey: true }).defaultPrevented, 'Ctrl+S no guarda desde un campo');
+    await lastDownload(n);
+    name.blur();
+    const label = () => $('#btnPlayPause').getAttribute('aria-label');
+    const before = label(); press(' '); assert(label() !== before, 'Espacio no pausa'); press(' ');
+    // Elegir una forma con el mouse redibuja la lista; Espacio tiene que seguir pausando
+    const item = $('.scene-list .node-info'); item.focus();
+    item.dispatchEvent(new W.PointerEvent('pointerdown', { bubbles: true })); item.click();
+    press(' '); assert(label() !== before, 'Espacio no pausa después de un clic en la lista'); press(' ');
+    press('Home'); assert(!press(' ').defaultPrevented, 'con foco de teclado, Espacio no activa el control');
+    press('?'); assert($('#helpDialog').open, '? no abre la ayuda');
+    press('r'); assert(pressed('#btnToolMove'), 'los atajos siguen activos con la ayuda abierta');
+    $('#helpDialog').close();
+  });
+
+  await step('Todos los controles tienen nombre', async () => {
+    const named = el => el.getAttribute('aria-label') || el.textContent.trim() && el.tagName === 'BUTTON' || [...(el.labels || [])].some(l => l.textContent.trim());
+    const check = where => {
+      const bad = $$('button, input:not([type=file]), select, textarea').filter(el => !named(el));
+      assert(!bad.length, `${where}: sin nombre: ${bad.map(el => el.outerHTML.slice(0, 90)).join(' ')}`);
+    };
+    for (const name of ['Torcer', 'Simetría en X', 'Ahuecar en capas']) {
+      const cb = $$('#inspectorBody .checkbox-row').find(x => x.textContent.trim() === name).querySelector('input');
+      cb.checked = true; fire(cb, 'change');
+    }
+    check('formas'); tab('catalog'); check('catálogo'); tab('globals'); check('escena');
+    tab('hierarchy'); $('.mesh-section .node-info').click(); await settle(); check('malla');
+    await resetScene();
   });
 
   // ---------- resumen ----------

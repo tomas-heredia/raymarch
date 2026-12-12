@@ -116,18 +116,18 @@
 
     <!-- COLUMNA 1: FORMAS / CATÁLOGO / ESCENA -->
     <aside id="panelLeft" class="panel panel-left" aria-label="Escena">
-      <div class="panel-tabs">
-        <div class="panel-tab active" data-tab="hierarchy">Formas</div>
-        <div class="panel-tab" data-tab="catalog">Catálogo</div>
-        <div class="panel-tab" data-tab="globals">Escena</div>
+      <div class="panel-tabs" role="tablist" aria-label="Panel de escena">
+        <button id="tabHierarchy" class="panel-tab active" role="tab" aria-selected="true" aria-controls="leftPanelBody" data-tab="hierarchy">Formas</button>
+        <button id="tabCatalog" class="panel-tab" role="tab" aria-selected="false" aria-controls="leftPanelBody" tabindex="-1" data-tab="catalog">Catálogo</button>
+        <button id="tabGlobals" class="panel-tab" role="tab" aria-selected="false" aria-controls="leftPanelBody" tabindex="-1" data-tab="globals">Escena</button>
       </div>
-      <div id="leftPanelBody" class="panel-body"></div>
+      <div id="leftPanelBody" class="panel-body" role="tabpanel" aria-labelledby="tabHierarchy"></div>
     </aside>
 
     <!-- COLUMNA 2: VIEWPORT 3D INTERACTIVO (RAYMARCHING + GIZMO 3D) -->
-    <section class="viewport-container">
-      <canvas id="glCanvas"></canvas>
-      <canvas id="gizmoCanvas"></canvas>
+    <section class="viewport-container" aria-label="Visor">
+      <canvas id="glCanvas" role="img" aria-label="Render de la escena"></canvas>
+      <canvas id="gizmoCanvas" aria-hidden="true"></canvas>
 
       <div id="dropOverlay" class="drop-overlay">
         <div class="drop-overlay-box">
@@ -135,7 +135,7 @@
           <div class="drop-overlay-sub">GLB · OBJ · STL</div>
         </div>
       </div>
-      <div id="viewportToast" class="viewport-toast"></div>
+      <div id="viewportToast" class="viewport-toast" role="status" aria-live="polite"></div>
 
       <div class="viewport-hud-top">
         <div class="hud-pill">
@@ -166,6 +166,7 @@
           <span><b>Rueda</b> zoom</span>
           <span><b>Flechas X/Y/Z</b> transformar la forma</span>
         </div>
+        <button id="btnHelp" class="hud-pill hud-btn" aria-haspopup="dialog" title="Atajos de teclado (?)">Atajos</button>
       </div>
     </section>
 
@@ -187,7 +188,7 @@
         </label>
       </div>
       <div class="shader-editor-wrap">
-        <textarea id="shaderCodeArea" spellcheck="false"></textarea>
+        <textarea id="shaderCodeArea" aria-label="Código GLSL" spellcheck="false"></textarea>
         <div id="shaderErrorBanner" class="shader-error-banner"></div>
       </div>
       <div class="shader-status-bar">
@@ -200,6 +201,54 @@
     </aside>
 
   </main>
+
+  <div id="srAlert" class="sr-only" role="alert"></div>
+
+  <!-- AYUDA: atajos de teclado (tecla ?). Las teclas se atienden en setupTopbar, app-panels.js -->
+  <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle">
+    <form method="dialog" class="help-body">
+      <div class="help-head">
+        <h2 id="helpTitle">Atajos de teclado</h2>
+        <button class="icon-btn" aria-label="Cerrar" title="Cerrar (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="help-cols">
+        <section>
+          <h3>Herramientas</h3>
+          <dl>
+            <div><dt>Mover</dt><dd><kbd>G</kbd></dd></div>
+            <div><dt>Rotar</dt><dd><kbd>R</kbd></dd></div>
+            <div><dt>Escalar</dt><dd><kbd>S</kbd></dd></div>
+            <div><dt>Mostrar u ocultar guías</dt><dd><kbd>H</kbd></dd></div>
+            <div><dt>Pausar el tiempo</dt><dd><kbd>Espacio</kbd></dd></div>
+          </dl>
+          <h3>Proyecto</h3>
+          <dl>
+            <div><dt>Guardar</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd></div>
+            <div><dt>Abrir</dt><dd><kbd>Ctrl</kbd> <kbd>O</kbd></dd></div>
+            <div><dt>Deshacer</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd></dd></div>
+            <div><dt>Rehacer</dt><dd><kbd>Ctrl</kbd> <kbd>Y</kbd></dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Formas</h3>
+          <dl>
+            <div><dt>Elegir en la lista</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
+            <div><dt>Subir</dt><dd><kbd>Alt</kbd> <kbd>↑</kbd></dd></div>
+            <div><dt>Bajar</dt><dd><kbd>Alt</kbd> <kbd>↓</kbd></dd></div>
+            <div><dt>Duplicar</dt><dd><kbd>Ctrl</kbd> <kbd>D</kbd></dd></div>
+            <div><dt>Eliminar</dt><dd><kbd>Supr</kbd></dd></div>
+          </dl>
+          <h3>Moverse por la interfaz</h3>
+          <dl>
+            <div><dt>Control siguiente</dt><dd><kbd>Tab</kbd></dd></div>
+            <div><dt>Control anterior</dt><dd><kbd>Shift</kbd> <kbd>Tab</kbd></dd></div>
+            <div><dt>Cambiar de pestaña</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+            <div><dt>Esta ayuda</dt><dd><kbd>?</kbd></dd></div>
+          </dl>
+        </section>
+      </div>
+    </form>
+  </dialog>
 
   <!-- SCRIPTS: js/main.js lee los .glsl y carga el resto en orden (lista en main.js).
        Necesita un servidor local: desde file:// muestra cómo abrirlo. -->

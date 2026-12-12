@@ -83,7 +83,13 @@ void main() {
 }
 
 const VERTEX = '#version 300 es\nvoid main() {\n  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}';
-const nextTurn = () => new Promise(r => setTimeout(r, 4));
+// Deja pasar los eventos pendientes. Con MessageChannel y no setTimeout: el navegador frena los
+// temporizadores a 1 por segundo cuando la pestaña está en segundo plano.
+const nextTurn = () => new Promise(resolve => {
+  const ch = new MessageChannel();
+  ch.port1.onmessage = () => { ch.port1.close(); resolve(); };
+  ch.port2.postMessage(0);
+});
 
 // Dibuja las formas pedidas y llama onThumb(id, canvas) con cada una, u onError(id, motivo).
 export async function renderThumbnails(ids, { onThumb, onError }) {

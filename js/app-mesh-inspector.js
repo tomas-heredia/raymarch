@@ -3,7 +3,7 @@
 // Parte de la interfaz (ver app-core.js).
 // ============================================================================
 
-import { buildInfoRow, buildSection, buildTextRow, buildSelectRow, buildCheckboxRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } from './ui-rows.js';
+import { focusListItem, onListArrows, buildInfoRow, buildSection, buildTextRow, buildSelectRow, buildCheckboxRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec } from './ui-rows.js';
 import App from './app-core.js';
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
@@ -38,25 +38,41 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
 
     const list = document.createElement('div');
     list.className = 'node-list';
-    meshes.forEach(mesh => {
+    list.setAttribute('role', 'list');
+    list.setAttribute('aria-label', 'Mallas importadas');
+    list.addEventListener('keydown', e => {
+      onListArrows(e, list);
+      const id = e.target.closest('[data-item]')?.dataset.item;
+      if (e.key === 'Delete' && id) { // igual que el botón: se puede deshacer
+        const i = meshes.findIndex(m => m.id === id);
+        const next = meshes[i + 1] || meshes[i - 1];
+        removeMesh(id);
+        if (next) focusListItem(next.id);
+      }
+    });
+    const tabIdx = Math.max(meshes.findIndex(m => m.id === S.selectedMeshId), 0);
+    meshes.forEach((mesh, idx) => {
+      const tabStop = idx === tabIdx ? 0 : -1; // Tab entra a una sola fila; las flechas recorren las demás
       const item = document.createElement('div');
       item.className = `node-item ${mesh.id === S.selectedMeshId ? 'selected' : ''}`;
+      item.dataset.item = mesh.id;
+      item.setAttribute('role', 'listitem');
       item.innerHTML = `
-        <div class="node-info">
-          <div class="node-swatch mesh-swatch"></div>
-          <div class="node-text">
-            <div class="node-name">${escapeHtml(mesh.name)}</div>
-            <div class="node-badges">
+        <button class="node-info" tabindex="${tabStop}" aria-pressed="${mesh.id === S.selectedMeshId}">
+          <span class="node-swatch mesh-swatch"></span>
+          <span class="node-text">
+            <span class="node-name">${escapeHtml(mesh.name)}</span>
+            <span class="node-badges">
               <span class="badge badge-mesh">${mesh.format.toUpperCase()}</span>
               <span class="badge">${formatCount(mesh.triangleCount)} tris</span>
               ${sdfBadgeHtml(mesh)}
-            </div>
-          </div>
-        </div>
+            </span>
+          </span>
+        </button>
         <div class="node-actions">
-          <button class="icon-btn" data-act="add" title="Agregar a la escena como forma" aria-label="Agregar a la escena"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
-          <button class="icon-btn" data-act="frame" title="Encuadrar la cámara" aria-label="Encuadrar"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
-          <button class="icon-btn danger" data-act="del" title="Quitar malla" aria-label="Quitar malla"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          <button class="icon-btn" data-act="add" tabindex="${tabStop}" title="Agregar a la escena como forma" aria-label="Agregar a la escena"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" data-act="frame" tabindex="${tabStop}" title="Encuadrar la cámara" aria-label="Encuadrar"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
+          <button class="icon-btn danger" data-act="del" tabindex="${tabStop}" title="Quitar malla" aria-label="Quitar malla"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       `;
       item.addEventListener('click', e => {
@@ -287,6 +303,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       const btnCancel = document.createElement('button');
       btnCancel.className = 'btn';
       btnCancel.textContent = 'Cancelar';
+      btnCancel.dataset.focus = 'entrenar'; // ocupa el lugar de Entrenar: el foco pasa de uno al otro
       btnCancel.addEventListener('click', () => cancelNeuralTraining(mesh.id));
       nnRows.push(txt, bar, btnCancel);
     } else {
@@ -317,6 +334,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
       const q = MeshStore.NEURAL_QUALITIES[mesh.neuralQuality];
       const btnTrain = document.createElement('button');
       btnTrain.className = nn.status === 'ready' ? 'btn' : 'btn btn-primary';
+      btnTrain.dataset.focus = 'entrenar';
       btnTrain.textContent = `${nn.status === 'ready' ? 'Reentrenar' : 'Entrenar'} (${q.label.split(' (')[0]}, ~${Math.round(4 + q.iterations * q.width * q.width / 300000)} s)`;
       btnTrain.addEventListener('click', () => startNeuralTraining(mesh.id));
       nnRows.push(btnTrain);

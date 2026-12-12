@@ -295,6 +295,9 @@ html, body {
 
 .panel-tab {
   flex: 1;
+  background: none;
+  border: none;
+  font: inherit;
   text-align: center;
   padding: 9px 4px;
   color: var(--text-muted);
@@ -348,6 +351,13 @@ html, body {
 }
 
 .node-info {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -362,12 +372,16 @@ html, body {
   flex-shrink: 0;
 }
 
+.node-info:focus-visible { outline: none; } /* el marco va en toda la fila */
+.node-item:has(> .node-info:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: -1px; }
+
 .node-text {
   min-width: 0;
   flex: 1;
 }
 
 .node-name {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -571,6 +585,32 @@ html, body {
 }
 .hud-btn:hover { background: var(--bg-hover); }
 .hud-btn.active { color: var(--accent-text); border-color: var(--accent); }
+
+#btnHelp { align-self: stretch; height: auto; padding: 0 10px; background: var(--hud); }
+#btnHelp:hover { background: var(--bg-hover); }
+
+/* Ayuda de atajos */
+.help-dialog {
+  margin: auto;
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--line-strong);
+}
+.help-dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+.help-body { padding: 16px 20px 20px; }
+.help-head { display: flex; align-items: center; justify-content: space-between; }
+.help-head h2 { font-size: 15px; font-weight: 600; }
+.help-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 32px; }
+.help-cols h3 { margin: 16px 0 4px; font-size: 12px; font-weight: 600; }
+.help-cols dl > div { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; }
+.help-cols dt { color: var(--text-muted); }
+kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); font: inherit; text-align: center; }
+
+/* Solo para lectores de pantalla */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Según el ancho del visor, no de la ventana: los paneles le sacan lugar */
 @container visor (max-width: 780px) {

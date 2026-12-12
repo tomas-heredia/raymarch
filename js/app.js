@@ -154,6 +154,11 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
       }
     }
 
+    // Para lectores de pantalla: se anuncia cuando cambia, no en cada recompilación
+    const alertEl = document.getElementById('srAlert');
+    const alertMsg = res.ok ? '' : 'Error de compilación GLSL';
+    if (alertEl && alertEl.textContent !== alertMsg) alertEl.textContent = alertMsg;
+
     // El botón Código avisa del error aunque su panel esté cerrado
     const btnCode = document.getElementById('btnToggleCode');
     if (btnCode) {
@@ -206,6 +211,7 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
   export function showToast(message, kind = 'info', ms = 4000) {
     const el = document.getElementById('viewportToast');
     if (!el) return;
+    el.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
     el.textContent = message;
     el.className = `viewport-toast visible ${kind}`;
     clearTimeout(toastTimer);

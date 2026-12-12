@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { PRIMITIVES } from './sdf-library.js';
-import { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } from './ui-rows.js';
+import { redrawPanel, buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, fmtLen } from './ui-rows.js';
 import App from './app-core.js';
 import MeshStore from './mesh-store.js';
 import { renderMeshInspector } from './app-mesh-inspector.js';
@@ -18,8 +18,10 @@ import { smallMeshDetWarning } from './app-meshes.js';
   export function renderInspector() {
     const container = document.getElementById('inspectorBody');
     if (!container) return;
-    container.innerHTML = '';
+    redrawPanel(container, String(S.selectedMeshId || S.selectedNodeId), () => drawInspector(container));
+  }
 
+  function drawInspector(container) {
     const mesh = S.selectedMeshId && MeshStore.get(S.selectedMeshId);
     if (mesh) {
       renderMeshInspector(container, mesh);
