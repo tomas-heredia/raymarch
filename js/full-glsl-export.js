@@ -4,7 +4,7 @@
 // ============================================================================
 
 import { generateMasterShader } from './shader-generator.js';
-import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
+import { ARRAY_BUDGET, clusterArrayCost, countMeshTriangles } from './shader-mesh.js';
 import { formatCount, formatBytes } from './ui-rows.js';
 import MeshStore from './mesh-store.js';
 
@@ -112,7 +112,7 @@ void main(void) { mainImage(shadertoyOut, gl_FragCoord.xy); }`;
       const inst = sym ? null : instancesForExport(mesh);
       const cl = sym ? pick(sym.cluster, sym.variants) : inst ? inst.cluster : mesh.sdf.status === 'ready' ? pick(mesh.sdf.cluster, mesh.sdf.clusterVariants) : null;
       const closed = cl && !cl.openEdges && !cl.nonManifoldEdges;
-      const n = closed ? cl.triangles.length / 3 : ShaderGenerator.countMeshTriangles(MeshStore.getLocalPositions(id));
+      const n = closed ? cl.triangles.length / 3 : countMeshTriangles(MeshStore.getLocalPositions(id));
       const max = closed ? FULL_GLSL_MAX_CLUSTER_TRIANGLES : FULL_GLSL_MAX_TRIANGLES;
       // Shadertoy: una malla cerrada de más de 2048 triángulos también va exacta si sus tablas entran
       // en el tope de arrays (no hay árboles de if que compilar: el costo es el tamaño de los arrays)

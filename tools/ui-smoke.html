@@ -356,6 +356,26 @@
     assert(!/edición manual/.test(W.SDFApp.getShaderCode()), 'no volvió al generador');
   });
 
+  // ---------- malla abierta ----------
+  // Al final, para no cambiar las huellas de los pasos anteriores. Una malla que no cierra va por otro
+  // camino del "GLSL completo" (winding sobre todos los triángulos, o la red si no entra).
+  await step('GLSL completo con malla abierta', async () => {
+    presetSel.value = 'base_user'; fire(presetSel, 'change'); await settle();
+    const m = await importSample('caja-abierta.obj');
+    W.SDFApp.MeshStore.setCloseHoles(m.id, false);
+    await waitFor(() => W.SDFApp.MeshStore.get(m.id).sdf.status === 'ready', 30000, 'hornear sin cerrar agujeros');
+    assert(W.SDFApp.MeshStore.get(m.id).sdf.cluster.openEdges > 0, 'la malla tendría que quedar abierta');
+    tab('hierarchy'); await settle();
+    $$('.mesh-section [data-act="add"]').pop().click(); await settle();
+    const sel = $('#selFullGLSLTarget');
+    sel.value = 'webgl1'; fire(sel, 'change');
+    const n = downloads.length;
+    $('#btnExportFullGLSL').click();
+    const d = await lastDownload(n);
+    assert(/float sdMesh_mesh_/.test(d.text), 'el export no lleva la malla');
+    return fingerprint(normalize(d.text));
+  });
+
   // ---------- resumen ----------
   const failed = results.filter(r => !r.ok).length;
   const changed = results.filter(r => r.baseline !== undefined && r.baseline !== r.fp).length;
