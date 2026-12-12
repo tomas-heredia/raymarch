@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Primitivas: Cilindros, Cápsulas y Conos
+// Isocero — Primitivas: Cilindros, Cápsulas y Conos
 // Referencia: https://iquilezles.org/articles/distfunctions/
 // Para agregar una primitiva: ver la receta en CLAUDE.md (sección Primitives).
 // El GLSL de cada una está en glsl/primitives/cylinders.glsl (bloque "// @key").

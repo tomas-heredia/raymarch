@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Datos para la distancia EXACTA a una malla en GPU
+// Isocero — Datos para la distancia EXACTA a una malla en GPU
 // (ES module, lo importa sdf-bake-worker.js; sin dependencias).
 //
 // Empaqueta en una sola textura RGBA32F de MESH_DATA_WIDTH texels de ancho (o más: se duplica hasta

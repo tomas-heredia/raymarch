@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Importación de mallas GLB / OBJ / STL (ES module)
+// Isocero — Importación de mallas GLB / OBJ / STL (ES module)
 // three.js se usa SOLO por sus loaders y se resuelve con el import map de index.html.
 // app.js carga este módulo con import() recién al importar el primer archivo, así el
 // resto del editor sigue funcionando desde file:// sin descargar three.js.

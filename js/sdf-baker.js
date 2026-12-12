@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Orquestador de trabajos en Web Workers por malla
+// Isocero — Orquestador de trabajos en Web Workers por malla
 //   - bake():  SDF en grilla 3D        (js/sdf-bake-worker.js)
 //   - train(): red neuronal del SDF    (js/neural-sdf-worker.js)
 // Un worker (module worker) por trabajo; repetir un trabajo de una malla cancela

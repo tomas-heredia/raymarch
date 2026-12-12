@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Web Worker: malla -> SDF en grilla 3D + datos exactos
+// Isocero — Web Worker: malla -> SDF en grilla 3D + datos exactos
 //
 // Arma el BVH y las pseudo-normales de mesh-exact-data.js (sin dependencias, así el
 // horneado funciona sin conexión) y con ellos:

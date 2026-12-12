@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Primitivas: Básicas y Cajas
+// Isocero — Primitivas: Básicas y Cajas
 // Referencia: https://iquilezles.org/articles/distfunctions/
 // Para agregar una primitiva: ver la receta en CLAUDE.md (sección Primitives).
 // El GLSL de cada una está en glsl/primitives/basic.glsl (bloque "// @key").

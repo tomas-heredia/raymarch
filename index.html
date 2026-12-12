@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IQ-SDF SUPREME ENGINE — 3D Raymarching & Domain Subdivision Editor</title>
+  <title>Isocero: editor SDF</title>
   <link rel="stylesheet" href="styles.css" />
   <!-- three.js 0.187.0 (solo loaders de mallas), copia local en js/vendor/three: funciona sin internet. Se carga recién al importar el primer archivo. -->
   <script type="importmap">
@@ -37,16 +37,29 @@
     <symbol id="i-gizmo" viewBox="0 0 16 16"><path d="M6.5 9.5v-8M4.5 3.5l2-2 2 2M6.5 9.5h8M12.5 7.5l2 2-2 2M6.5 9.5l-4.5 4.5M2 10.8V14h3.2"/></symbol>
     <symbol id="i-list" viewBox="0 0 16 16"><path d="M2.5 4h11M5.5 8h8M5.5 12h8"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM2.5 13.5l11-11"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></symbol>
+    <symbol id="i-dup" viewBox="0 0 16 16"><path d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <!-- Operaciones: la parte llena es lo que queda al combinar dos formas -->
+    <symbol id="i-op-union" viewBox="0 0 16 16"><path fill="currentColor" d="M8 4A4.5 4.5 0 1 0 8 12 4.5 4.5 0 1 0 8 4z"/></symbol>
+    <symbol id="i-op-subtraction" viewBox="0 0 16 16"><circle cx="10" cy="8" r="4.5" stroke-width="1"/><path fill="currentColor" d="M8 4A4.5 4.5 0 1 0 8 12 4.5 4.5 0 0 1 8 4z"/></symbol>
+    <symbol id="i-op-intersection" viewBox="0 0 16 16"><circle cx="6" cy="8" r="4.5" stroke-width="1"/><circle cx="10" cy="8" r="4.5" stroke-width="1"/><path fill="currentColor" d="M8 4A4.5 4.5 0 0 1 8 12 4.5 4.5 0 0 1 8 4z"/></symbol>
+    <symbol id="i-op-xor" viewBox="0 0 16 16"><path fill="currentColor" d="M8 4A4.5 4.5 0 1 0 8 12 4.5 4.5 0 0 1 8 4zM8 4A4.5 4.5 0 1 1 8 12 4.5 4.5 0 0 0 8 4z"/></symbol>
   </svg>
 
   <!-- BARRA SUPERIOR: proyecto | edición | código y exportación. Reproducción, cámara y gizmo están en el visor -->
   <header class="topbar">
     <div class="toolbar-group toolbar-project">
       <div class="brand">
-        <div class="brand-logo">SDF</div>
-        <div class="brand-title">IQ-SDF SUPREME ENGINE</div>
+        <!-- Curvas de nivel de dos esferas unidas (unión suave); la del nivel cero, en rojo -->
+        <svg class="brand-logo" viewBox="0 0 26 26" aria-hidden="true"><path d="M23.2 13.0L22.3 14.6L21.0 15.8L19.4 16.7L18.1 17.3L17.1 17.9L16.2 18.5L15.4 19.2L14.5 20.0L13.5 20.9L12.2 21.6L10.8 22.2L9.2 22.4L7.5 22.3L5.8 21.8L4.3 21.0L2.9 19.8L1.9 18.3L1.2 16.6L0.9 14.8L1.1 13.0L1.6 11.3L2.5 9.8L3.6 8.6L4.9 7.7L6.3 7.0L7.7 6.7L9.0 6.6L10.2 6.6L11.2 6.5L12.2 6.4L13.3 6.1L14.6 5.6L16.3 5.1L18.1 5.0L19.9 5.4L21.5 6.3L22.7 7.7L23.4 9.4L23.6 11.2Z" opacity=".4"/><path d="M21.4 13.0L20.3 14.3L18.6 15.1L17.1 15.5L16.1 15.8L15.5 16.2L15.0 16.7L14.5 17.4L13.9 18.1L13.2 19.0L12.2 19.7L11.1 20.3L9.7 20.7L8.3 20.7L6.8 20.4L5.5 19.8L4.3 18.8L3.4 17.5L2.8 16.1L2.6 14.5L2.8 13.0L3.3 11.6L4.2 10.4L5.2 9.4L6.4 8.8L7.6 8.4L8.8 8.3L9.9 8.4L10.8 8.5L11.5 8.6L12.2 8.6L12.9 8.5L13.8 8.2L15.1 7.5L16.8 6.7L18.5 6.7L20.1 7.3L21.2 8.4L21.9 9.9L21.9 11.5Z" opacity=".7"/><path class="brand-zero" d="M19.4 13.0L13.9 13.3L13.9 13.5L13.8 13.8L13.8 14.1L13.7 14.5L13.6 14.9L13.5 15.4L13.3 16.1L12.9 16.9L12.2 17.8L11.4 18.5L10.3 19.0L9.1 19.2L7.8 19.1L6.6 18.7L5.5 17.9L4.7 16.8L4.2 15.6L4.1 14.3L4.4 13.0L4.9 11.8L5.8 10.9L6.8 10.2L8.0 9.9L9.1 9.8L10.0 10.0L10.8 10.3L11.5 10.6L11.9 10.8L12.2 11.1L12.5 11.3L12.8 11.4L13.0 11.6L13.2 11.7L17.0 8.2L18.7 8.3L19.8 9.1L20.4 10.3L20.3 11.7Z"/></svg>
+        <div class="brand-title">Isocero</div>
       </div>
-      <button id="btnDrawerLeft" class="btn drawer-toggle" data-panel="left" aria-controls="panelLeft" aria-expanded="false" aria-label="Panel de escena" title="Jerarquía, catálogo y cámara"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+      <button id="btnDrawerLeft" class="btn drawer-toggle" data-panel="left" aria-controls="panelLeft" aria-expanded="false" aria-label="Panel de escena" title="Formas, catálogo y escena"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button>
       <label class="scene-label" for="presetSelect">Escena</label>
       <select id="presetSelect" class="select-preset" title="Escena de ejemplo"></select>
       <button id="btnImportMesh" class="btn" aria-label="Importar malla" title="Importar malla GLB / OBJ / STL (también podés arrastrarla al viewport)"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><span class="btn-text">Importar malla</span></button>
@@ -60,14 +73,14 @@
       <button id="btnUndo" class="btn" aria-label="Deshacer" title="Deshacer (Ctrl+Z)" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
       <button id="btnRedo" class="btn" aria-label="Rehacer" title="Rehacer (Ctrl+Shift+Z o Ctrl+Y)" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
       <span class="toolbar-sep"></span>
-      <button id="btnToolMove" class="btn active" aria-pressed="true" aria-label="Mover" title="Mover Forma en 3D (Atajo: G / W)"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg><span class="btn-text">Mover</span></button>
-      <button id="btnToolRotate" class="btn" aria-pressed="false" aria-label="Rotar" title="Rotar Forma en 3D (Atajo: R / E)"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg><span class="btn-text">Rotar</span></button>
-      <button id="btnToolScale" class="btn" aria-pressed="false" aria-label="Escalar" title="Escalar Forma en 3D (Atajo: S)"><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg><span class="btn-text">Escalar</span></button>
+      <button id="btnToolMove" class="btn active" aria-pressed="true" aria-label="Mover" title="Mover la forma (atajo: G / W)"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg><span class="btn-text">Mover</span></button>
+      <button id="btnToolRotate" class="btn" aria-pressed="false" aria-label="Rotar" title="Rotar la forma (atajo: R / E)"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg><span class="btn-text">Rotar</span></button>
+      <button id="btnToolScale" class="btn" aria-pressed="false" aria-label="Escalar" title="Escalar la forma (atajo: S)"><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg><span class="btn-text">Escalar</span></button>
     </div>
 
     <div class="toolbar-group">
-      <button id="btnDrawerInspector" class="btn drawer-toggle" data-panel="inspector" aria-controls="panelInspector" aria-expanded="false" aria-label="Inspector" title="Inspector de forma y dominio"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></button>
-      <button id="btnToggleCode" class="btn" data-panel="code" aria-controls="panelCode" aria-expanded="false" aria-label="Código GLSL" title="Mostrar u ocultar el Shader Maestro"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span class="btn-text">Código</span></button>
+      <button id="btnDrawerInspector" class="btn drawer-toggle" data-panel="inspector" aria-controls="panelInspector" aria-expanded="false" aria-label="Propiedades" title="Propiedades de la selección"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+      <button id="btnToggleCode" class="btn" data-panel="code" aria-controls="panelCode" aria-expanded="false" aria-label="Código GLSL" title="Mostrar u ocultar el código GLSL"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span class="btn-text">Código</span></button>
       <button id="btnExportMenu" class="btn btn-output" popovertarget="exportMenu" title="Exportar: HTML autónomo o código GLSL"><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Exportar<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
   </header>
@@ -75,8 +88,8 @@
   <!-- Menú Exportar (popover nativo: se cierra con Esc o haciendo clic afuera) -->
   <div id="exportMenu" class="export-menu" popover aria-label="Exportar">
     <button id="btnExportOutput" class="export-item">
-      <span class="export-item-title">OUTPUT (.HTML)</span>
-      <span class="export-item-sub">Página autónoma, solo con el render del SDF final</span>
+      <span class="export-item-title">Página HTML</span>
+      <span class="export-item-sub">Un archivo que se abre solo, con el render final</span>
     </button>
     <div class="export-group">
       <button id="btnExportFullGLSL" class="export-item" title="Las mallas van dentro del código como triángulos exactos (o como red neuronal si tienen demasiados)">
@@ -93,7 +106,7 @@
     </div>
     <button id="btnCopyShader" class="export-item">
       <span class="export-item-title">Copiar GLSL</span>
-      <span class="export-item-sub">Copia el Shader Maestro al portapapeles</span>
+      <span class="export-item-sub">El código del panel, al portapapeles</span>
     </button>
   </div>
 
@@ -101,12 +114,12 @@
        paneles se abren de a uno sobre el visor (setupLayout en app-panels.js) -->
   <main class="workspace" id="workspace">
 
-    <!-- COLUMNA 1: JERARQUÍA DE ESCENA / CATÁLOGO IQ / GLOBAL -->
+    <!-- COLUMNA 1: FORMAS / CATÁLOGO / ESCENA -->
     <aside id="panelLeft" class="panel panel-left" aria-label="Escena">
       <div class="panel-tabs">
-        <div class="panel-tab active" data-tab="hierarchy">Jerarquía SDF</div>
-        <div class="panel-tab" data-tab="catalog">+ Catálogo IQ (38)</div>
-        <div class="panel-tab" data-tab="globals">Global & Cámara</div>
+        <div class="panel-tab active" data-tab="hierarchy">Formas</div>
+        <div class="panel-tab" data-tab="catalog">Catálogo</div>
+        <div class="panel-tab" data-tab="globals">Escena</div>
       </div>
       <div id="leftPanelBody" class="panel-body"></div>
     </aside>
@@ -126,52 +139,51 @@
 
       <div class="viewport-hud-top">
         <div class="hud-pill">
-          <button id="btnPlayPause" class="hud-btn" aria-label="Pausar" title="Pausar/Reanudar uniform float time (Atajo: Espacio)"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button>
-          <button id="btnResetTime" class="hud-btn" aria-label="Reiniciar el tiempo" title="Reiniciar time = 0.0"><svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg></button>
+          <button id="btnPlayPause" class="hud-btn" aria-label="Pausar" title="Pausar o reanudar el tiempo (atajo: Espacio)"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button>
+          <button id="btnResetTime" class="hud-btn" aria-label="Reiniciar el tiempo" title="Volver a t = 0"><svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg></button>
           <span id="hudTime" class="hud-num">t = 0.00s</span>
           <span id="hudFps" class="hud-num hud-fps">60 FPS</span>
-          <span id="hudCamera" class="hud-num hud-camera">Cam: (0.0, 0.0, -10.0)</span>
+          <span id="hudCamera" class="hud-num hud-camera">Cámara (0.0, 0.0, -10.0)</span>
         </div>
 
         <div class="hud-pill">
-          <button id="btnResetCam" class="hud-btn" aria-label="Resetear cámara" title="Resetear cámara a vec3(0.0, 0.0, -10.0)"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="hud-btn-text">Reset Cam</span></button>
-          <button id="btnToggleGizmo" class="hud-btn active" aria-pressed="true" aria-label="Gizmo 3D" title="Mostrar/Ocultar Gizmo 3D y Grilla (Atajo: H)"><svg class="icon" aria-hidden="true"><use href="#i-gizmo"/></svg><span class="hud-btn-text">Gizmo 3D</span></button>
-          <label class="hud-res-label" for="resScaleSelect">Resolución:</label>
+          <button id="btnResetCam" class="hud-btn" aria-label="Restablecer cámara" title="Volver la cámara a (0, 0, -10)"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="hud-btn-text">Restablecer cámara</span></button>
+          <button id="btnToggleGizmo" class="hud-btn active" aria-pressed="true" aria-label="Guías" title="Mostrar u ocultar los ejes y las cajas (atajo: H)"><svg class="icon" aria-hidden="true"><use href="#i-gizmo"/></svg><span class="hud-btn-text">Guías</span></button>
+          <label class="hud-res-label" for="resScaleSelect">Resolución</label>
           <select id="resScaleSelect" class="select-input hud-select" title="Resolución del visor">
-            <option value="0.5">0.5x (Rápido)</option>
+            <option value="0.5">0.5x (rápida)</option>
             <option value="0.75">0.75x</option>
-            <option value="1" selected>1.0x (Nativo)</option>
-            <option value="1.25">1.25x (Ultra)</option>
+            <option value="1" selected>1x (nativa)</option>
+            <option value="1.25">1.25x (máxima)</option>
           </select>
         </div>
       </div>
 
       <div class="viewport-hud-bottom">
         <div class="hud-pill hud-help">
-          <span><b>Click Izq + Arrastrar:</b> Orbitar Cámara</span>
-          <span><b>Click Der / Shift:</b> Paneo</span>
-          <span><b>Rueda:</b> Zoom</span>
-          <span><b>Flechas X/Y/Z:</b> Transformar SDF en 3D</span>
+          <span><b>Arrastrar</b> orbitar</span>
+          <span><b>Clic derecho o Shift</b> desplazar</span>
+          <span><b>Rueda</b> zoom</span>
+          <span><b>Flechas X/Y/Z</b> transformar la forma</span>
         </div>
       </div>
     </section>
 
-    <!-- COLUMNA 3: INSPECTOR DE PROPIEDADES SDF & SUBDIVISIÓN DE DOMINIO -->
-    <aside id="panelInspector" class="panel panel-right panel-inspector" aria-label="Inspector">
+    <!-- COLUMNA 3: PROPIEDADES DE LA SELECCIÓN -->
+    <aside id="panelInspector" class="panel panel-right panel-inspector" aria-label="Propiedades">
       <div class="panel-header">
-        <span>Inspector de Forma & Dominio</span>
-        <span style="font-size:10px;color:var(--text-muted);">IQ SDF</span>
+        <span>Propiedades</span>
       </div>
       <div id="inspectorBody" class="panel-body"></div>
     </aside>
 
-    <!-- COLUMNA 4: SHADER MAESTRO GLSL EN VIVO -->
-    <aside id="panelCode" class="panel panel-right panel-code" aria-label="Shader Maestro">
+    <!-- COLUMNA 4: CÓDIGO GLSL EN VIVO -->
+    <aside id="panelCode" class="panel panel-right panel-code" aria-label="Código GLSL">
       <div class="panel-header">
-        <span>⚡ Shader Maestro (GLSL en Vivo)</span>
-        <label style="display:flex;align-items:center;gap:5px;font-size:10px;color:var(--text-muted);text-transform:none;cursor:pointer;">
+        <span>Código GLSL</span>
+        <label class="panel-header-option">
           <input type="checkbox" id="manualShaderToggle" />
-          Editar Manual
+          Editar a mano
         </label>
       </div>
       <div class="shader-editor-wrap">
@@ -181,7 +193,7 @@
       <div class="shader-status-bar">
         <div>
           <span id="shaderStatusDot" class="status-dot"></span>
-          <span id="shaderStatusText">Shader Maestro OK</span>
+          <span id="shaderStatusText">Compilado OK</span>
         </div>
         <span id="shaderLineCount" style="font-family:var(--font-code);">0 líneas</span>
       </div>
@@ -189,7 +201,7 @@
 
   </main>
 
-  <!-- SCRIPTS DEL ENGINE: js/main.js lee los .glsl y carga el resto en orden (lista en main.js).
+  <!-- SCRIPTS: js/main.js lee los .glsl y carga el resto en orden (lista en main.js).
        Necesita un servidor local: desde file:// muestra cómo abrirlo. -->
   <script src="js/glsl-sources.js"></script>
   <script type="module" src="js/main.js"></script>

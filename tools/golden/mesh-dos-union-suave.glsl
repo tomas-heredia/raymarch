@@ -13,7 +13,7 @@ uniform highp sampler2D uMeshData_ele;
 out vec4 fragColor;
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 

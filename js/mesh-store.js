@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Almacén de mallas importadas (GLB / OBJ / STL)
+// Isocero — Almacén de mallas importadas (GLB / OBJ / STL)
 // Vive fuera de `scene` a propósito: las escenas se clonan con JSON y cambian
 // con los presets; las mallas (arrays grandes) persisten aparte.
 // No depende de three.js: los triángulos llegan ya parseados desde mesh-import.js.

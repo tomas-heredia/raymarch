@@ -1,5 +1,5 @@
 // ============================================================================
-// IQ-SDF SUPREME ENGINE — Live GLSL Master Shader Compiler & Presets
+// Isocero — Live GLSL Master Shader Compiler & Presets
 // Builds the complete Raymarching shader based on the user's base structure
 // ============================================================================
 
@@ -623,7 +623,7 @@ uniform vec2 resolution;
 uniform sampler2D backbuffer;${meshUniformBlock}${glsl300 ? '\nout vec4 fragColor;' : ''}`}
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 
@@ -845,7 +845,7 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
   function getPresets() {
     return {
       base_user: {
-        name: '1. Tu Shader Base Original (Esferas Repetidas + Máscara)',
+        name: 'Esferas repetidas',
         globals: {
           det: 0.001,
           maxdist: 100.0,
@@ -904,7 +904,7 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
       },
 
       iq_showcase: {
-        name: '2. Laboratorio Supremo IQ (CSG + Polar + Smooth Blend)',
+        name: 'Laboratorio de operaciones',
         globals: {
           det: 0.001,
           maxdist: 100.0,
@@ -962,7 +962,7 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
       },
 
       fractal_temple: {
-        name: '3. Templo de Subdivisión Infinita y BoxFrames',
+        name: 'Templo infinito',
         globals: {
           det: 0.001,
           maxdist: 90.0,
@@ -1005,7 +1005,7 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
       },
 
       organic_twist: {
-        name: '4. Escultura Orgánica (Twist + Onion + RepLim)',
+        name: 'Escultura orgánica',
         globals: {
           det: 0.001,
           maxdist: 80.0,

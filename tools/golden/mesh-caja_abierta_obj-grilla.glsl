@@ -10,7 +10,7 @@ uniform highp sampler3D uMeshSdf_caja_abierta_obj;
 out vec4 fragColor;
 
 // ============================================================================
-// IQ-SDF SUPREME ENGINE - SHADER MAESTRO
+// Generado con Isocero
 // Basado en: https://iquilezles.org/articles/distfunctions/
 // ============================================================================
 
