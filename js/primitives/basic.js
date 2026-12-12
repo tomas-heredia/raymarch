@@ -9,7 +9,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'sphere',
-    name: 'Sphere (Esfera)',
+    name: 'Esfera',
     category: 'basic',
     iqName: 'Sphere - exact',
     params: [
@@ -20,7 +20,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'box',
-    name: 'Box (Caja Exacta)',
+    name: 'Caja',
     category: 'basic',
     iqName: 'Box - exact',
     params: [
@@ -33,7 +33,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'roundBox',
-    name: 'Round Box (Caja Redondeada)',
+    name: 'Caja redondeada',
     category: 'basic',
     iqName: 'Round Box - exact',
     params: [
@@ -47,7 +47,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'boxFrame',
-    name: 'Box Frame (Marco de Caja)',
+    name: 'Marco de caja',
     category: 'basic',
     iqName: 'Box Frame - exact',
     params: [
@@ -61,7 +61,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'ellipsoid',
-    name: 'Ellipsoid (Elipsoide)',
+    name: 'Elipsoide',
     category: 'basic',
     iqName: 'Ellipsoid - bound (not exact!)',
     params: [

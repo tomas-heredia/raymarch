@@ -4,6 +4,7 @@
 // interfaz está en los app-*.js (ver app-core.js).
 // ============================================================================
 
+import { PRIMITIVES } from './sdf-library.js';
 import { generateMasterShader, getPresets } from './shader-generator.js';
 import App from './app-core.js'; // estado y funciones compartidas con los app-*.js
 import Renderer from './renderer.js';
@@ -218,6 +219,7 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
     getScene: () => scene,
     getShaderCode: () => currentShaderCode,
     MeshStore,
+    PRIMITIVES,
   };
   window.SDFApp = API;
   export default API;

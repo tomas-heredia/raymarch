@@ -9,7 +9,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'infiniteCylinder',
-    name: 'Infinite Cylinder (Cilindro Infinito)',
+    name: 'Cilindro infinito',
     category: 'cylinders',
     iqName: 'Infinite Cylinder - exact',
     params: [
@@ -22,7 +22,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cone',
-    name: 'Cone (Cono Exacto)',
+    name: 'Cono',
     category: 'cylinders',
     iqName: 'Cone - exact',
     params: [
@@ -33,20 +33,21 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
   });
 
   registerPrimitive({
+    // c = (cos, sin), al revés que sdCone: con sinCos el ángulo salía complementario (corregido 2026-12-11)
     key: 'coneBound',
-    name: 'Cone Bound (Cono Rápido)',
+    name: 'Cono rápido',
     category: 'cylinders',
     iqName: 'Cone - bound (not exact!)',
     params: [
       P('angle', 'Ángulo Cono (rad)', 0.55, 0.05, 1.5, 0.02),
       P('h', 'Altura (h)', 1.5, 0.1, 10, 0.05)
     ],
-    args: [Arg.sinCos('angle'), 'h']
+    args: [Arg.cosSin('angle'), 'h']
   });
 
   registerPrimitive({
     key: 'infiniteCone',
-    name: 'Infinite Cone (Cono Infinito)',
+    name: 'Cono infinito',
     category: 'cylinders',
     iqName: 'Infinite Cone - exact',
     params: [
@@ -57,7 +58,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'capsule',
-    name: 'Capsule / Line (Cápsula entre 2 Puntos)',
+    name: 'Cápsula entre puntos',
     category: 'cylinders',
     iqName: 'Capsule / Line - exact',
     params: [
@@ -74,7 +75,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'verticalCapsule',
-    name: 'Vertical Capsule (Cápsula Vertical)',
+    name: 'Cápsula',
     category: 'cylinders',
     iqName: 'Vertical Capsule - exact',
     params: [
@@ -86,7 +87,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cappedCylinder',
-    name: 'Capped Cylinder (Cilindro Vertical)',
+    name: 'Cilindro',
     category: 'cylinders',
     iqName: 'Vertical Cylinder - exact',
     params: [
@@ -98,7 +99,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'arbitraryCappedCylinder',
-    name: 'Arbitrary Capped Cylinder (Cilindro A-B)',
+    name: 'Cilindro entre puntos',
     category: 'cylinders',
     iqName: 'Arbitrary Capped Cylinder - exact',
     params: [
@@ -115,7 +116,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'roundedCylinder',
-    name: 'Rounded Cylinder (Cilindro Redondeado)',
+    name: 'Cilindro redondeado',
     category: 'cylinders',
     iqName: 'Rounded Cylinder - exact',
     params: [
@@ -128,7 +129,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cappedCone',
-    name: 'Capped Cone (Cono Truncado Vertical)',
+    name: 'Cono truncado',
     category: 'cylinders',
     iqName: 'Capped Cone - exact',
     deps: ['dot2_vec2'],
@@ -142,7 +143,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'arbitraryCappedCone',
-    name: 'Arbitrary Capped Cone (Cono Truncado A-B)',
+    name: 'Cono truncado entre puntos',
     category: 'cylinders',
     iqName: 'Capped Cone (Segment) - exact',
     deps: ['dot2_vec3'],
@@ -161,7 +162,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'roundCone',
-    name: 'Round Cone (Cono Redondeado Vertical)',
+    name: 'Cono redondeado',
     category: 'cylinders',
     iqName: 'Round Cone - exact',
     deps: ['dot2_vec2'],
@@ -175,7 +176,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'arbitraryRoundCone',
-    name: 'Arbitrary Round Cone (Cono Redondeado A-B)',
+    name: 'Cono redondeado entre puntos',
     category: 'cylinders',
     iqName: 'Round Cone (Segment) - exact',
     deps: ['dot2_vec3'],

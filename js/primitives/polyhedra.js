@@ -9,7 +9,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'extrudedCross',
-    name: 'Extruded Cross (opExtrussion 2D→3D)',
+    name: 'Cruz extruida',
     category: 'polyhedra',
     iqName: 'opExtrussion (2D Cross Extruded)',
     params: [
@@ -22,7 +22,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'plane',
-    name: 'Plane (Plano Infinito)',
+    name: 'Plano infinito',
     category: 'polyhedra',
     iqName: 'Plane - exact',
     params: [
@@ -36,7 +36,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'hexPrism',
-    name: 'Hexagonal Prism (Prisma Hexagonal)',
+    name: 'Prisma hexagonal',
     category: 'polyhedra',
     iqName: 'Hexagonal Prism - exact',
     params: [
@@ -48,7 +48,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'triPrism',
-    name: 'Triangular Prism (Prisma Triangular)',
+    name: 'Prisma triangular',
     category: 'polyhedra',
     iqName: 'Triangular Prism - bound',
     params: [
@@ -60,7 +60,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'rhombus',
-    name: 'Rhombus (Rombo 3D)',
+    name: 'Rombo',
     category: 'polyhedra',
     iqName: 'Rhombus - exact',
     deps: ['ndot'],
@@ -75,7 +75,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'octahedron',
-    name: 'Octahedron (Octaedro Exacto)',
+    name: 'Octaedro',
     category: 'polyhedra',
     iqName: 'Octahedron - exact',
     params: [
@@ -86,7 +86,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'octahedronBound',
-    name: 'Octahedron Bound (Octaedro Rápido)',
+    name: 'Octaedro rápido',
     category: 'polyhedra',
     iqName: 'Octahedron - bound (not exact)',
     params: [
@@ -97,7 +97,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'pyramid',
-    name: 'Pyramid (Pirámide Exacta)',
+    name: 'Pirámide',
     category: 'polyhedra',
     iqName: 'Pyramid - exact',
     params: [
@@ -108,7 +108,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'triangle',
-    name: 'Triangle 3D (Triángulo Exacto)',
+    name: 'Triángulo',
     category: 'polyhedra',
     iqName: 'Triangle - exact',
     deps: ['dot2_vec3'],
@@ -130,7 +130,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'quad',
-    name: 'Quad 3D (Cuadrilátero Exacto)',
+    name: 'Cuadrilátero',
     category: 'polyhedra',
     iqName: 'Quad - exact',
     deps: ['dot2_vec3'],

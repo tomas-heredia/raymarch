@@ -430,14 +430,14 @@ mat2 rotate2d(float _angle){
 // FUNCION DE ESTIMACION DE DISTANCIA
 float de(vec3 p) 
 {
-    // --- [SDF #1: Sphere (Sphere - exact)] ---
+    // --- [SDF #1: Esfera (Sphere - exact)] ---
     vec3 p1 = p;
     float geo1 = sphere(p1, 1.0);
     vec3 col1 = vec3(1.0, 0.2, 0.4);
     float d = geo1;
     objcol = col1;
 
-    // --- [SDF #2: Box (Box - exact)] ---
+    // --- [SDF #2: Caja (Box - exact)] ---
     vec3 p2 = p;
     p2 -= vec3(3.0, 0.0, 0.0);
     float geo2 = sdBox(p2, vec3(1.0, 1.0, 1.0));
@@ -447,7 +447,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo2, 0.25);
     objcol = mix(objcol, col2, h_1);
 
-    // --- [SDF #3: Round Box (Round Box - exact)] ---
+    // --- [SDF #3: Caja redondeada (Round Box - exact)] ---
     vec3 p3 = p;
     p3 -= vec3(6.0, 0.0, 0.0);
     float geo3 = sdRoundBox(p3, vec3(0.85, 0.85, 0.85), 0.2);
@@ -457,7 +457,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo3, 0.25);
     objcol = mix(objcol, col3, h_2);
 
-    // --- [SDF #4: Box Frame (Box Frame - exact)] ---
+    // --- [SDF #4: Marco de caja (Box Frame - exact)] ---
     vec3 p4 = p;
     p4 -= vec3(9.0, 0.0, 0.0);
     float geo4 = sdBoxFrame(p4, vec3(1.1, 1.1, 1.1), 0.12);
@@ -467,7 +467,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo4, 0.25);
     objcol = mix(objcol, col4, h_3);
 
-    // --- [SDF #5: Ellipsoid (Ellipsoid - bound (not exact!))] ---
+    // --- [SDF #5: Elipsoide (Ellipsoid - bound (not exact!))] ---
     vec3 p5 = p;
     p5 -= vec3(12.0, 0.0, 0.0);
     float geo5 = sdEllipsoid(p5, vec3(1.4, 0.85, 0.65));
@@ -477,7 +477,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo5, 0.25);
     objcol = mix(objcol, col5, h_4);
 
-    // --- [SDF #6: Infinite Cylinder (Infinite Cylinder - exact)] ---
+    // --- [SDF #6: Cilindro infinito (Infinite Cylinder - exact)] ---
     vec3 p6 = p;
     p6 -= vec3(15.0, 0.0, 0.0);
     float geo6 = sdCylinder(p6, vec3(0.0, 0.0, 0.6));
@@ -487,7 +487,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo6, 0.25);
     objcol = mix(objcol, col6, h_5);
 
-    // --- [SDF #7: Cone (Cone - exact)] ---
+    // --- [SDF #7: Cono (Cone - exact)] ---
     vec3 p7 = p;
     p7 -= vec3(0.0, 3.0, 0.0);
     float geo7 = sdCone(p7, vec2(0.5227, 0.8525), 1.5);
@@ -497,17 +497,17 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo7, 0.25);
     objcol = mix(objcol, col7, h_6);
 
-    // --- [SDF #8: Cone Bound (Cone - bound (not exact!))] ---
+    // --- [SDF #8: Cono rápido (Cone - bound (not exact!))] ---
     vec3 p8 = p;
     p8 -= vec3(3.0, 3.0, 0.0);
-    float geo8 = sdConeBound(p8, vec2(0.5227, 0.8525), 1.5);
+    float geo8 = sdConeBound(p8, vec2(0.8525, 0.5227), 1.5);
     vec3 col8 = vec3(1.0, 0.2, 0.4);
     float d_prev_7 = d;
     float h_7 = clamp(0.5 + 0.5 * (d_prev_7 - geo8) / (0.25 * 4.0), 0.0, 1.0);
     d = opSmoothUnion(d, geo8, 0.25);
     objcol = mix(objcol, col8, h_7);
 
-    // --- [SDF #9: Infinite Cone (Infinite Cone - exact)] ---
+    // --- [SDF #9: Cono infinito (Infinite Cone - exact)] ---
     vec3 p9 = p;
     p9 -= vec3(6.0, 3.0, 0.0);
     float geo9 = sdInfiniteCone(p9, vec2(0.4794, 0.8776));
@@ -517,7 +517,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo9, 0.25);
     objcol = mix(objcol, col9, h_8);
 
-    // --- [SDF #10: Capsule / Line (Capsule / Line - exact)] ---
+    // --- [SDF #10: Cápsula entre puntos (Capsule / Line - exact)] ---
     vec3 p10 = p;
     p10 -= vec3(9.0, 3.0, 0.0);
     float geo10 = sdCapsule(p10, vec3(-0.8, -0.6, 0.0), vec3(0.8, 0.6, 0.0), 0.4);
@@ -527,7 +527,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo10, 0.25);
     objcol = mix(objcol, col10, h_9);
 
-    // --- [SDF #11: Vertical Capsule (Vertical Capsule - exact)] ---
+    // --- [SDF #11: Cápsula (Vertical Capsule - exact)] ---
     vec3 p11 = p;
     p11 -= vec3(12.0, 3.0, 0.0);
     float geo11 = sdVerticalCapsule(p11, 1.2, 0.5);
@@ -537,7 +537,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo11, 0.25);
     objcol = mix(objcol, col11, h_10);
 
-    // --- [SDF #12: Capped Cylinder (Vertical Cylinder - exact)] ---
+    // --- [SDF #12: Cilindro (Vertical Cylinder - exact)] ---
     vec3 p12 = p;
     p12 -= vec3(15.0, 3.0, 0.0);
     float geo12 = sdCappedCylinder(p12, 1.0, 0.6);
@@ -547,7 +547,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo12, 0.25);
     objcol = mix(objcol, col12, h_11);
 
-    // --- [SDF #13: Arbitrary Capped Cylinder (Arbitrary Capped Cylinder - exact)] ---
+    // --- [SDF #13: Cilindro entre puntos (Arbitrary Capped Cylinder - exact)] ---
     vec3 p13 = p;
     p13 -= vec3(0.0, 6.0, 0.0);
     float geo13 = sdCappedCylinderSeg(p13, vec3(-0.7, -0.7, 0.0), vec3(0.7, 0.7, 0.0), 0.5);
@@ -557,7 +557,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo13, 0.25);
     objcol = mix(objcol, col13, h_12);
 
-    // --- [SDF #14: Rounded Cylinder (Rounded Cylinder - exact)] ---
+    // --- [SDF #14: Cilindro redondeado (Rounded Cylinder - exact)] ---
     vec3 p14 = p;
     p14 -= vec3(3.0, 6.0, 0.0);
     float geo14 = sdRoundedCylinder(p14, 0.5, 0.15, 0.8);
@@ -567,7 +567,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo14, 0.25);
     objcol = mix(objcol, col14, h_13);
 
-    // --- [SDF #15: Capped Cone (Capped Cone - exact)] ---
+    // --- [SDF #15: Cono truncado (Capped Cone - exact)] ---
     vec3 p15 = p;
     p15 -= vec3(6.0, 6.0, 0.0);
     float geo15 = sdCappedCone(p15, 0.9, 0.9, 0.35);
@@ -577,7 +577,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo15, 0.25);
     objcol = mix(objcol, col15, h_14);
 
-    // --- [SDF #16: Arbitrary Capped Cone (Capped Cone (Segment) - exact)] ---
+    // --- [SDF #16: Cono truncado entre puntos (Capped Cone (Segment) - exact)] ---
     vec3 p16 = p;
     p16 -= vec3(9.0, 6.0, 0.0);
     float geo16 = sdCappedConeSeg(p16, vec3(-0.6, -0.8, 0.0), vec3(0.6, 0.8, 0.0), 0.7, 0.25);
@@ -587,7 +587,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo16, 0.25);
     objcol = mix(objcol, col16, h_15);
 
-    // --- [SDF #17: Round Cone (Round Cone - exact)] ---
+    // --- [SDF #17: Cono redondeado (Round Cone - exact)] ---
     vec3 p17 = p;
     p17 -= vec3(12.0, 6.0, 0.0);
     float geo17 = sdRoundCone(p17, 0.7, 0.25, 1.2);
@@ -597,7 +597,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo17, 0.25);
     objcol = mix(objcol, col17, h_16);
 
-    // --- [SDF #18: Arbitrary Round Cone (Round Cone (Segment) - exact)] ---
+    // --- [SDF #18: Cono redondeado entre puntos (Round Cone (Segment) - exact)] ---
     vec3 p18 = p;
     p18 -= vec3(15.0, 6.0, 0.0);
     float geo18 = sdRoundConeSeg(p18, vec3(-0.6, -0.6, 0.0), vec3(0.6, 0.6, 0.0), 0.6, 0.2);
@@ -607,7 +607,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo18, 0.25);
     objcol = mix(objcol, col18, h_17);
 
-    // --- [SDF #19: Torus (Torus - exact)] ---
+    // --- [SDF #19: Toroide (Torus - exact)] ---
     vec3 p19 = p;
     p19 -= vec3(0.0, 9.0, 0.0);
     float geo19 = sdTorus(p19, vec2(1.1, 0.35));
@@ -617,7 +617,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo19, 0.25);
     objcol = mix(objcol, col19, h_18);
 
-    // --- [SDF #20: Capped Torus (Capped Torus - exact)] ---
+    // --- [SDF #20: Arco de toroide (Capped Torus - exact)] ---
     vec3 p20 = p;
     p20 -= vec3(3.0, 9.0, 0.0);
     float geo20 = sdCappedTorus(p20, vec2(0.9093, -0.4161), 1.1, 0.3);
@@ -627,7 +627,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo20, 0.25);
     objcol = mix(objcol, col20, h_19);
 
-    // --- [SDF #21: Link (Link - exact)] ---
+    // --- [SDF #21: Eslabón (Link - exact)] ---
     vec3 p21 = p;
     p21 -= vec3(6.0, 9.0, 0.0);
     float geo21 = sdLink(p21, 0.5, 0.75, 0.25);
@@ -637,7 +637,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo21, 0.25);
     objcol = mix(objcol, col21, h_20);
 
-    // --- [SDF #22: Horseshoe (Horseshoe - exact)] ---
+    // --- [SDF #22: Herradura (Horseshoe - exact)] ---
     vec3 p22 = p;
     p22 -= vec3(9.0, 9.0, 0.0);
     float geo22 = sdHorseshoe(p22, vec2(0.2675, 0.9636), 1.0, 0.7, vec2(0.22, 0.22));
@@ -647,7 +647,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo22, 0.25);
     objcol = mix(objcol, col22, h_21);
 
-    // --- [SDF #23: Revolved Profile (opRevolution (2D Cross Revolved))] ---
+    // --- [SDF #23: Cruz revolucionada (opRevolution (2D Cross Revolved))] ---
     vec3 p23 = p;
     p23 -= vec3(12.0, 9.0, 0.0);
     float geo23 = sdRevolvedCross(p23, 1.0, 0.55, 0.18);
@@ -657,7 +657,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo23, 0.25);
     objcol = mix(objcol, col23, h_22);
 
-    // --- [SDF #24: Solid Angle (Solid Angle - exact)] ---
+    // --- [SDF #24: Sector esférico (Solid Angle - exact)] ---
     vec3 p24 = p;
     p24 -= vec3(15.0, 9.0, 0.0);
     float geo24 = sdSolidAngle(p24, vec2(0.6052, 0.7961), 1.3);
@@ -667,7 +667,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo24, 0.25);
     objcol = mix(objcol, col24, h_23);
 
-    // --- [SDF #25: Cut Sphere (Cut Sphere - exact)] ---
+    // --- [SDF #25: Esfera cortada (Cut Sphere - exact)] ---
     vec3 p25 = p;
     p25 -= vec3(0.0, 12.0, 0.0);
     float geo25 = sdCutSphere(p25, 1.2, 0.3);
@@ -677,7 +677,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo25, 0.25);
     objcol = mix(objcol, col25, h_24);
 
-    // --- [SDF #26: Cut Hollow Sphere (Cut Hollow Sphere - exact)] ---
+    // --- [SDF #26: Cuenco (Cut Hollow Sphere - exact)] ---
     vec3 p26 = p;
     p26 -= vec3(3.0, 12.0, 0.0);
     float geo26 = sdCutHollowSphere(p26, 1.2, 0.2, 0.12);
@@ -687,7 +687,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo26, 0.25);
     objcol = mix(objcol, col26, h_25);
 
-    // --- [SDF #27: Death Star (Death Star - exact)] ---
+    // --- [SDF #27: Estrella de la Muerte (Death Star - exact)] ---
     vec3 p27 = p;
     p27 -= vec3(6.0, 12.0, 0.0);
     float geo27 = sdDeathStar(p27, 1.2, 0.85, 1.4);
@@ -697,7 +697,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo27, 0.25);
     objcol = mix(objcol, col27, h_26);
 
-    // --- [SDF #28: Revolved Vesica (Revolved Vesica - exact)] ---
+    // --- [SDF #28: Vésica (Revolved Vesica - exact)] ---
     vec3 p28 = p;
     p28 -= vec3(9.0, 12.0, 0.0);
     float geo28 = sdVesicaSegment(p28, vec3(0.0, -1.0, 0.0), vec3(0.0, 1.0, 0.0), 0.65);
@@ -707,7 +707,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo28, 0.25);
     objcol = mix(objcol, col28, h_27);
 
-    // --- [SDF #29: Extruded Cross (opExtrussion (2D Cross Extruded))] ---
+    // --- [SDF #29: Cruz extruida (opExtrussion (2D Cross Extruded))] ---
     vec3 p29 = p;
     p29 -= vec3(12.0, 12.0, 0.0);
     float geo29 = sdExtrudedCross(p29, 1.1, 0.35, 0.45);
@@ -717,7 +717,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo29, 0.25);
     objcol = mix(objcol, col29, h_28);
 
-    // --- [SDF #30: Plane (Plane - exact)] ---
+    // --- [SDF #30: Plano infinito (Plane - exact)] ---
     vec3 p30 = p;
     p30 -= vec3(15.0, 12.0, 0.0);
     float geo30 = sdPlane(p30, vec3(0.0, 1.0, 0.0), 1.5);
@@ -727,7 +727,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo30, 0.25);
     objcol = mix(objcol, col30, h_29);
 
-    // --- [SDF #31: Hexagonal Prism (Hexagonal Prism - exact)] ---
+    // --- [SDF #31: Prisma hexagonal (Hexagonal Prism - exact)] ---
     vec3 p31 = p;
     p31 -= vec3(0.0, 15.0, 0.0);
     float geo31 = sdHexPrism(p31, vec2(0.9, 0.5));
@@ -737,7 +737,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo31, 0.25);
     objcol = mix(objcol, col31, h_30);
 
-    // --- [SDF #32: Triangular Prism (Triangular Prism - bound)] ---
+    // --- [SDF #32: Prisma triangular (Triangular Prism - bound)] ---
     vec3 p32 = p;
     p32 -= vec3(3.0, 15.0, 0.0);
     float geo32 = sdTriPrism(p32, vec2(1.0, 0.5));
@@ -747,7 +747,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo32, 0.25);
     objcol = mix(objcol, col32, h_31);
 
-    // --- [SDF #33: Rhombus (Rhombus - exact)] ---
+    // --- [SDF #33: Rombo (Rhombus - exact)] ---
     vec3 p33 = p;
     p33 -= vec3(6.0, 15.0, 0.0);
     float geo33 = sdRhombus(p33, 1.1, 0.7, 0.25, 0.08);
@@ -757,7 +757,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo33, 0.25);
     objcol = mix(objcol, col33, h_32);
 
-    // --- [SDF #34: Octahedron (Octahedron - exact)] ---
+    // --- [SDF #34: Octaedro (Octahedron - exact)] ---
     vec3 p34 = p;
     p34 -= vec3(9.0, 15.0, 0.0);
     float geo34 = sdOctahedron(p34, 1.3);
@@ -767,7 +767,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo34, 0.25);
     objcol = mix(objcol, col34, h_33);
 
-    // --- [SDF #35: Octahedron Bound (Octahedron - bound (not exact))] ---
+    // --- [SDF #35: Octaedro rápido (Octahedron - bound (not exact))] ---
     vec3 p35 = p;
     p35 -= vec3(12.0, 15.0, 0.0);
     float geo35 = sdOctahedronBound(p35, 1.3);
@@ -777,7 +777,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo35, 0.25);
     objcol = mix(objcol, col35, h_34);
 
-    // --- [SDF #36: Pyramid (Pyramid - exact)] ---
+    // --- [SDF #36: Pirámide (Pyramid - exact)] ---
     vec3 p36 = p;
     p36 -= vec3(15.0, 15.0, 0.0);
     float geo36 = sdPyramid(p36, 1.3);
@@ -787,7 +787,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo36, 0.25);
     objcol = mix(objcol, col36, h_35);
 
-    // --- [SDF #37: Triangle 3D (Triangle - exact)] ---
+    // --- [SDF #37: Triángulo (Triangle - exact)] ---
     vec3 p37 = p;
     p37 -= vec3(0.0, 18.0, 0.0);
     float geo37 = (udTriangle(p37, vec3(-1.0, -0.7, 0.0), vec3(1.0, -0.7, 0.0), vec3(0.0, 1.0, 0.0)) - 0.06);
@@ -797,7 +797,7 @@ float de(vec3 p)
     d = opSmoothUnion(d, geo37, 0.25);
     objcol = mix(objcol, col37, h_36);
 
-    // --- [SDF #38: Quad 3D (Quad - exact)] ---
+    // --- [SDF #38: Cuadrilátero (Quad - exact)] ---
     vec3 p38 = p;
     p38 -= vec3(3.0, 18.0, 0.0);
     float geo38 = (udQuad(p38, vec3(-1.0, -1.0, 0.0), vec3(1.0, -1.0, 0.0), vec3(1.0, 1.0, 0.0), vec3(-1.0, 1.0, 0.0)) - 0.06);
