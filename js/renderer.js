@@ -20,6 +20,7 @@ import { createSDFRuntime } from './sdf-runtime.js';
   let lastFrameTime = performance.now();
   let fps = 60;
   let resScale = 1.0;
+  let resizePending = false;
 
   // Gizmo state
   let gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale'
@@ -44,7 +45,9 @@ import { createSDFRuntime } from './sdf-runtime.js';
     runtime = createSDFRuntime(gl);
 
     resize();
-    window.addEventListener('resize', resize);
+    // El visor cambia de tamaño con la ventana y al plegar paneles. Se ajusta al empezar el cuadro
+    // siguiente: cambiar el canvas acá lo borraría justo antes de pintarse (parpadeo).
+    new ResizeObserver(() => { resizePending = true; }).observe(glCanvas.parentElement);
     return true;
   }
 
@@ -382,6 +385,10 @@ import { createSDFRuntime } from './sdf-runtime.js';
   }
 
   function renderFrame(scene, selectedNode, meshBoxes) {
+    if (resizePending) {
+      resizePending = false;
+      resize();
+    }
     const now = performance.now();
     const dt = (now - lastFrameTime) / 1000;
     lastFrameTime = now;

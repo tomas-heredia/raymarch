@@ -49,12 +49,12 @@ import { getPresets } from './shader-generator.js';
     // Gizmo tool buttons
     const setTool = (mode) => {
       Renderer.setGizmoMode(mode);
+      const activeId = mode === 'translate' ? 'btnToolMove' : (mode === 'rotate' ? 'btnToolRotate' : 'btnToolScale');
       ['btnToolMove', 'btnToolRotate', 'btnToolScale'].forEach(id => {
         const b = document.getElementById(id);
-        if (b) b.classList.remove('active');
+        b?.classList.toggle('active', id === activeId);
+        b?.setAttribute('aria-pressed', String(id === activeId));
       });
-      const activeId = mode === 'translate' ? 'btnToolMove' : (mode === 'rotate' ? 'btnToolRotate' : 'btnToolScale');
-      document.getElementById(activeId)?.classList.add('active');
     };
 
     document.getElementById('btnToolMove')?.addEventListener('click', () => setTool('translate'));
@@ -65,6 +65,7 @@ import { getPresets } from './shader-generator.js';
       const next = !Renderer.getShowGizmo();
       Renderer.setShowGizmo(next);
       e.currentTarget.classList.toggle('active', next);
+      e.currentTarget.setAttribute('aria-pressed', String(next));
     });
 
     // Play / Pause & Reset time
@@ -72,7 +73,8 @@ import { getPresets } from './shader-generator.js';
     btnPlay?.addEventListener('click', () => {
       const next = !Renderer.isPlaying();
       Renderer.setPlaying(next);
-      btnPlay.textContent = next ? '⏸ Pausa' : '▶ Play';
+      btnPlay.querySelector('use').setAttribute('href', next ? '#i-pause' : '#i-play');
+      btnPlay.setAttribute('aria-label', next ? 'Pausar' : 'Reanudar');
     });
 
     document.getElementById('btnResetTime')?.addEventListener('click', () => {
@@ -87,24 +89,22 @@ import { getPresets } from './shader-generator.js';
       recompileSceneShader();
     });
 
-    // Quick Add Shape button -> switches to catalog tab or adds sphere
-    document.getElementById('btnQuickAdd')?.addEventListener('click', () => {
-      switchLeftTab('catalog');
-    });
-
     // Resolution scale selector
     document.getElementById('resScaleSelect')?.addEventListener('change', (e) => {
       Renderer.setResScale(parseFloat(e.target.value) || 1.0);
     });
 
-    // Copy Shader Button
-    const btnCopy = document.getElementById('btnCopyShader');
-    btnCopy?.addEventListener('click', () => {
-      navigator.clipboard.writeText(S.currentShaderCode).then(() => {
-        const orig = btnCopy.textContent;
-        btnCopy.textContent = '✓ ¡Copiado!';
-        setTimeout(() => { btnCopy.textContent = orig; }, 1400);
-      });
+    // Menú Exportar: se cierra al elegir una opción (cambiar la versión no lo cierra)
+    const exportMenu = document.getElementById('exportMenu');
+    exportMenu?.addEventListener('click', (e) => {
+      if (e.target.closest('.export-item') && exportMenu.matches(':popover-open')) exportMenu.hidePopover();
+    });
+
+    document.getElementById('btnCopyShader')?.addEventListener('click', () => {
+      navigator.clipboard.writeText(S.currentShaderCode).then(
+        () => showToast('Código GLSL copiado al portapapeles.', 'ok'),
+        () => showToast('El navegador no permitió copiar. Abrí el panel Código y copialo desde ahí.', 'error', 7000)
+      );
     });
 
     // GLSL completo: mallas como triángulos exactos (o red neuronal) dentro del código, sin texturas,
@@ -150,6 +150,7 @@ import { getPresets } from './shader-generator.js';
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (document.querySelector('#exportMenu:popover-open')) return; // ahí Espacio y Enter eligen la opción
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
         if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -167,6 +168,54 @@ import { getPresets } from './shader-generator.js';
         btnPlay?.click();
       }
     });
+  }
+
+  // Paneles según el ancho. Desde 1024 px: escena e inspector fijos y el código plegable (abierto por
+  // defecto desde 1600 px; si el usuario lo cambia, se recuerda en este navegador). Con menos de
+  // 1024 px: los tres se abren de a uno sobre el visor. Las medidas de cada caso están en styles.css.
+  const CODE_PANEL_KEY = 'sdf-code-panel'; // 'open' | 'closed'
+
+  export function setupLayout() {
+    const workspace = document.getElementById('workspace');
+    const toggles = [...document.querySelectorAll('.topbar [data-panel]')];
+    const wide = window.matchMedia('(min-width: 1600px)');
+    const narrow = window.matchMedia('(max-width: 1023.98px)');
+    let codeChoice = null;
+    try { codeChoice = localStorage.getItem(CODE_PANEL_KEY); } catch (e) { /* sin almacenamiento */ }
+    let drawer = null; // panel abierto con menos de 1024 px: 'left' | 'inspector' | 'code' | null
+
+    const codeOpen = () => codeChoice ? codeChoice === 'open' : wide.matches;
+    const isOpen = panel => narrow.matches ? drawer === panel : panel !== 'code' || codeOpen();
+
+    function apply() {
+      workspace.dataset.drawer = narrow.matches && drawer ? drawer : '';
+      workspace.classList.toggle('code-open', isOpen('code'));
+      toggles.forEach(b => {
+        b.setAttribute('aria-expanded', String(isOpen(b.dataset.panel)));
+        b.classList.toggle('active', isOpen(b.dataset.panel));
+      });
+    }
+
+    toggles.forEach(b => b.addEventListener('click', () => {
+      const panel = b.dataset.panel;
+      if (narrow.matches) {
+        drawer = drawer === panel ? null : panel;
+      } else if (panel === 'code') {
+        codeChoice = codeOpen() ? 'closed' : 'open';
+        try { localStorage.setItem(CODE_PANEL_KEY, codeChoice); } catch (e) { /* solo esta sesión */ }
+      }
+      apply();
+    }));
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !narrow.matches || !drawer || document.querySelector('#exportMenu:popover-open')) return;
+      const opener = toggles.find(b => b.dataset.panel === drawer);
+      drawer = null;
+      apply();
+      opener?.focus();
+    });
+    wide.addEventListener('change', apply);
+    narrow.addEventListener('change', apply);
+    apply();
   }
 
   export function setupLeftTabs() {
@@ -354,6 +403,14 @@ import { getPresets } from './shader-generator.js';
     search.className = 'search-input';
     search.placeholder = '🔍 Buscar primitiva IQ (ej: torus, cone, deathStar, boxFrame...)';
     container.appendChild(search);
+
+    const source = document.createElement('a');
+    source.className = 'catalog-source';
+    source.href = 'https://iquilezles.org/articles/distfunctions/';
+    source.target = '_blank';
+    source.rel = 'noopener';
+    source.textContent = 'Referencia: iquilezles.org/articles/distfunctions';
+    container.appendChild(source);
 
     const listWrap = document.createElement('div');
     container.appendChild(listWrap);

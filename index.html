@@ -17,64 +17,92 @@
 </head>
 <body>
 
-  <!-- BARRA SUPERIOR DE HERRAMIENTAS 3D -->
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-logo">SDF</div>
-      <div>
-        <div class="brand-title">IQ-SDF SUPREME ENGINE</div>
-        <a class="brand-sub" href="https://iquilezles.org/articles/distfunctions/" target="_blank" rel="noopener">
-          iquilezles.org/articles/distfunctions (38 Primitivas + Dominios) ↗
-        </a>
-      </div>
-    </div>
+  <!-- Íconos de la interfaz (16x16, mismo trazo); se usan con <svg class="icon"><use href="#i-..."/></svg> -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-import" viewBox="0 0 16 16"><path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10v3.5h11V10"/></symbol>
+    <symbol id="i-save" viewBox="0 0 16 16"><path d="M2.5 2.5h8.5l2.5 2.5v8.5h-11zM5 2.5v3.5h5V2.5M5 13.5V9h6v4.5"/></symbol>
+    <symbol id="i-open" viewBox="0 0 16 16"><path d="M2 12.5v-9h4l1.5 2H13v2M2 12.5l2-5h11l-2 5z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.5 3L2.5 6l3 3M2.5 6H10a3.5 3.5 0 0 1 0 7H6"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 16 16"><path d="M10.5 3l3 3-3 3M13.5 6H6a3.5 3.5 0 0 0 0 7h4"/></symbol>
+    <symbol id="i-move" viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3.5 6l-2 2 2 2M12.5 6l2 2-2 2"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 16 16"><path d="M13.5 8A5.5 5.5 0 1 1 11.6 3.8M13.5 1.5v3.2h-3.2"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 16 16"><path d="M5 4L1.5 8 5 12M11 4l3.5 4L11 12M9.2 2.8L6.8 13.2"/></symbol>
+    <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 10.5v3h11v-3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4.5 6.5L8 10l3.5-3.5"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3v10M10.5 3v10"/></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.5v11l8.5-5.5z"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 16 16"><path d="M4 3v10M13 3L6.5 8 13 13z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/><circle cx="8" cy="8" r="1.8"/></symbol>
+    <symbol id="i-gizmo" viewBox="0 0 16 16"><path d="M6.5 9.5v-8M4.5 3.5l2-2 2 2M6.5 9.5h8M12.5 7.5l2 2-2 2M6.5 9.5l-4.5 4.5M2 10.8V14h3.2"/></symbol>
+    <symbol id="i-list" viewBox="0 0 16 16"><path d="M2.5 4h11M5.5 8h8M5.5 12h8"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></symbol>
+  </svg>
 
-    <!-- Selector de Escenas / Presets -->
-    <div class="toolbar-group">
-      <span style="font-size:11px;color:var(--text-muted);font-weight:700;">ESCENA:</span>
-      <select id="presetSelect" class="select-preset"></select>
-      <button id="btnQuickAdd" class="btn btn-primary" title="Abrir catálogo de 34 geometrías de Inigo Quilez">
-        + Agregar Forma IQ
-      </button>
-      <button id="btnImportMesh" class="btn" title="Importar malla GLB / OBJ / STL (también podés arrastrarla al viewport)">⬆ Importar Malla</button>
+  <!-- BARRA SUPERIOR: proyecto | edición | código y exportación. Reproducción, cámara y gizmo están en el visor -->
+  <header class="topbar">
+    <div class="toolbar-group toolbar-project">
+      <div class="brand">
+        <div class="brand-logo">SDF</div>
+        <div class="brand-title">IQ-SDF SUPREME ENGINE</div>
+      </div>
+      <button id="btnDrawerLeft" class="btn drawer-toggle" data-panel="left" aria-controls="panelLeft" aria-expanded="false" aria-label="Panel de escena" title="Jerarquía, catálogo y cámara"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+      <label class="scene-label" for="presetSelect">Escena</label>
+      <select id="presetSelect" class="select-preset" title="Escena de ejemplo"></select>
+      <button id="btnImportMesh" class="btn" aria-label="Importar malla" title="Importar malla GLB / OBJ / STL (también podés arrastrarla al viewport)"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><span class="btn-text">Importar malla</span></button>
       <input id="meshFileInput" type="file" accept=".glb,.obj,.stl" multiple hidden />
-      <button id="btnSaveProject" class="btn" title="Guardar el proyecto: escena + mallas importadas (con su red neuronal si está entrenada) en un archivo .sdfproj (Ctrl+S)">💾 Guardar</button>
-      <button id="btnOpenProject" class="btn" title="Abrir un proyecto .sdfproj: reemplaza la escena y las mallas (Ctrl+O)">📂 Abrir</button>
+      <button id="btnSaveProject" class="btn" aria-label="Guardar proyecto" title="Guardar el proyecto: escena + mallas importadas (con su red neuronal si está entrenada) en un archivo .sdfproj (Ctrl+S)"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span class="btn-text">Guardar</span></button>
+      <button id="btnOpenProject" class="btn" aria-label="Abrir proyecto" title="Abrir un proyecto .sdfproj: reemplaza la escena y las mallas (Ctrl+O)"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg><span class="btn-text">Abrir</span></button>
       <input id="projectFileInput" type="file" accept=".sdfproj,.json" hidden />
     </div>
 
-    <!-- Herramientas de Transformación 3D & Tiempo -->
     <div class="toolbar-group">
-      <button id="btnUndo" class="btn" title="Deshacer (Ctrl+Z)" disabled>↶</button>
-      <button id="btnRedo" class="btn" title="Rehacer (Ctrl+Shift+Z o Ctrl+Y)" disabled>↷</button>
-      <button id="btnToolMove" class="btn active" title="Mover Forma en 3D (Atajo: G / W)">✥ Mover</button>
-      <button id="btnToolRotate" class="btn" title="Rotar Forma en 3D (Atajo: R / E)">↻ Rotar</button>
-      <button id="btnToolScale" class="btn" title="Escalar Forma en 3D (Atajo: S)">⤢ Escalar</button>
-      <button id="btnToggleGizmo" class="btn active" title="Mostrar/Ocultar Gizmo 3D y Grilla (Atajo: H)">Gizmo 3D</button>
-      <button id="btnResetCam" class="btn" title="Resetear cámara a vec3(0.0, 0.0, -10.0)">🎥 Reset Cam</button>
-      <button id="btnPlayPause" class="btn" title="Pausar/Reanudar uniform float time (Atajo: Espacio)">⏸ Pausa</button>
-      <button id="btnResetTime" class="btn" title="Reiniciar time = 0.0">⏮ t=0</button>
+      <button id="btnUndo" class="btn" aria-label="Deshacer" title="Deshacer (Ctrl+Z)" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+      <button id="btnRedo" class="btn" aria-label="Rehacer" title="Rehacer (Ctrl+Shift+Z o Ctrl+Y)" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
+      <span class="toolbar-sep"></span>
+      <button id="btnToolMove" class="btn active" aria-pressed="true" aria-label="Mover" title="Mover Forma en 3D (Atajo: G / W)"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg><span class="btn-text">Mover</span></button>
+      <button id="btnToolRotate" class="btn" aria-pressed="false" aria-label="Rotar" title="Rotar Forma en 3D (Atajo: R / E)"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg><span class="btn-text">Rotar</span></button>
+      <button id="btnToolScale" class="btn" aria-pressed="false" aria-label="Escalar" title="Escalar Forma en 3D (Atajo: S)"><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg><span class="btn-text">Escalar</span></button>
     </div>
 
-    <!-- Botón Maestro de OUTPUT (.HTML) -->
     <div class="toolbar-group">
-      <button id="btnCopyShader" class="btn" title="Copiar código GLSL del Shader Maestro">📋 Copiar GLSL</button>
-      <button id="btnExportFullGLSL" class="btn" title="GLSL autocontenido (sin texturas): las mallas van dentro del código como triángulos exactos (o como red neuronal si tienen demasiados). Se copia al portapapeles y se descarga">⬇ GLSL completo</button>
-      <select id="selFullGLSLTarget" class="btn" title="Versión del &quot;⬇ GLSL completo&quot;. GLSL ES 1.00: main() y uniforms time/resolution, para editores WebGL1. Shadertoy: GLSL ES 3.00 con mainImage, iTime e iResolution, y los datos de las mallas en arrays const (mismo resultado, menos código y compila mucho más rápido)">
-        <option value="webgl1">GLSL ES 1.00</option>
-        <option value="shadertoy">Shadertoy (3.00)</option>
-      </select>
-      <button id="btnExportOutput" class="btn btn-output" title="Exportar archivo HTML autónomo sólo con el render del SDF final">
-        ⬇ OUTPUT (.HTML)
-      </button>
+      <button id="btnDrawerInspector" class="btn drawer-toggle" data-panel="inspector" aria-controls="panelInspector" aria-expanded="false" aria-label="Inspector" title="Inspector de forma y dominio"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+      <button id="btnToggleCode" class="btn" data-panel="code" aria-controls="panelCode" aria-expanded="false" aria-label="Código GLSL" title="Mostrar u ocultar el Shader Maestro"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span class="btn-text">Código</span></button>
+      <button id="btnExportMenu" class="btn btn-output" popovertarget="exportMenu" title="Exportar: HTML autónomo o código GLSL"><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg>Exportar<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
   </header>
 
-  <!-- ESPACIO DE TRABAJO DE 4 COLUMNAS -->
-  <main class="workspace">
+  <!-- Menú Exportar (popover nativo: se cierra con Esc o haciendo clic afuera) -->
+  <div id="exportMenu" class="export-menu" popover aria-label="Exportar">
+    <button id="btnExportOutput" class="export-item">
+      <span class="export-item-title">OUTPUT (.HTML)</span>
+      <span class="export-item-sub">Página autónoma, solo con el render del SDF final</span>
+    </button>
+    <div class="export-group">
+      <button id="btnExportFullGLSL" class="export-item" title="Las mallas van dentro del código como triángulos exactos (o como red neuronal si tienen demasiados)">
+        <span class="export-item-title">GLSL completo</span>
+        <span class="export-item-sub">Código autocontenido, sin texturas. Se copia y se descarga</span>
+      </button>
+      <div class="export-option">
+        <label for="selFullGLSLTarget">Versión</label>
+        <select id="selFullGLSLTarget" class="select-input" title="GLSL ES 1.00: main() y uniforms time/resolution, para editores WebGL1. Shadertoy: GLSL ES 3.00 con mainImage, iTime e iResolution, y los datos de las mallas en arrays const (mismo resultado, menos código y compila mucho más rápido)">
+          <option value="webgl1">GLSL ES 1.00</option>
+          <option value="shadertoy">Shadertoy (3.00)</option>
+        </select>
+      </div>
+    </div>
+    <button id="btnCopyShader" class="export-item">
+      <span class="export-item-title">Copiar GLSL</span>
+      <span class="export-item-sub">Copia el Shader Maestro al portapapeles</span>
+    </button>
+  </div>
+
+  <!-- ESPACIO DE TRABAJO: escena | visor | inspector | código (plegable). Con menos de 1024 px los
+       paneles se abren de a uno sobre el visor (setupLayout en app-panels.js) -->
+  <main class="workspace" id="workspace">
 
     <!-- COLUMNA 1: JERARQUÍA DE ESCENA / CATÁLOGO IQ / GLOBAL -->
-    <aside class="panel">
+    <aside id="panelLeft" class="panel panel-left" aria-label="Escena">
       <div class="panel-tabs">
         <div class="panel-tab active" data-tab="hierarchy">Jerarquía SDF</div>
         <div class="panel-tab" data-tab="catalog">+ Catálogo IQ (38)</div>
@@ -98,16 +126,18 @@
 
       <div class="viewport-hud-top">
         <div class="hud-pill">
-          <span id="hudFps" style="color:var(--accent-primary);font-weight:800;">60 FPS</span>
-          <span>|</span>
-          <span id="hudTime" style="font-family:var(--font-code);">t = 0.00s</span>
-          <span>|</span>
-          <span id="hudCamera" style="font-family:var(--font-code);color:var(--text-muted);">Cam: (0.0, 0.0, -10.0)</span>
+          <button id="btnPlayPause" class="hud-btn" aria-label="Pausar" title="Pausar/Reanudar uniform float time (Atajo: Espacio)"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button>
+          <button id="btnResetTime" class="hud-btn" aria-label="Reiniciar el tiempo" title="Reiniciar time = 0.0"><svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg></button>
+          <span id="hudTime" class="hud-num">t = 0.00s</span>
+          <span id="hudFps" class="hud-num hud-fps">60 FPS</span>
+          <span id="hudCamera" class="hud-num hud-camera">Cam: (0.0, 0.0, -10.0)</span>
         </div>
 
         <div class="hud-pill">
-          <span>Resolución:</span>
-          <select id="resScaleSelect" class="select-input" style="width:auto;padding:2px 6px;">
+          <button id="btnResetCam" class="hud-btn" aria-label="Resetear cámara" title="Resetear cámara a vec3(0.0, 0.0, -10.0)"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="hud-btn-text">Reset Cam</span></button>
+          <button id="btnToggleGizmo" class="hud-btn active" aria-pressed="true" aria-label="Gizmo 3D" title="Mostrar/Ocultar Gizmo 3D y Grilla (Atajo: H)"><svg class="icon" aria-hidden="true"><use href="#i-gizmo"/></svg><span class="hud-btn-text">Gizmo 3D</span></button>
+          <label class="hud-res-label" for="resScaleSelect">Resolución:</label>
+          <select id="resScaleSelect" class="select-input hud-select" title="Resolución del visor">
             <option value="0.5">0.5x (Rápido)</option>
             <option value="0.75">0.75x</option>
             <option value="1" selected>1.0x (Nativo)</option>
@@ -118,19 +148,16 @@
 
       <div class="viewport-hud-bottom">
         <div class="hud-pill hud-help">
-          <span>🖱 <b>Click Izq + Arrastrar:</b> Orbitar Cámara</span>
-          <span>•</span>
+          <span><b>Click Izq + Arrastrar:</b> Orbitar Cámara</span>
           <span><b>Click Der / Shift:</b> Paneo</span>
-          <span>•</span>
           <span><b>Rueda:</b> Zoom</span>
-          <span>•</span>
           <span><b>Flechas X/Y/Z:</b> Transformar SDF en 3D</span>
         </div>
       </div>
     </section>
 
     <!-- COLUMNA 3: INSPECTOR DE PROPIEDADES SDF & SUBDIVISIÓN DE DOMINIO -->
-    <aside class="panel panel-right">
+    <aside id="panelInspector" class="panel panel-right panel-inspector" aria-label="Inspector">
       <div class="panel-header">
         <span>Inspector de Forma & Dominio</span>
         <span style="font-size:10px;color:var(--text-muted);">IQ SDF</span>
@@ -139,7 +166,7 @@
     </aside>
 
     <!-- COLUMNA 4: SHADER MAESTRO GLSL EN VIVO -->
-    <aside class="panel panel-right">
+    <aside id="panelCode" class="panel panel-right panel-code" aria-label="Shader Maestro">
       <div class="panel-header">
         <span>⚡ Shader Maestro (GLSL en Vivo)</span>
         <label style="display:flex;align-items:center;gap:5px;font-size:10px;color:var(--text-muted);text-transform:none;cursor:pointer;">
