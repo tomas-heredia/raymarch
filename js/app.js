@@ -9,7 +9,7 @@ import App from './app-core.js'; // estado y funciones compartidas con los app-*
 import Renderer from './renderer.js';
 import MeshStore from './mesh-store.js';
 import LiveParams from './live-params.js';
-import { renderLeftPanel, setupLeftTabs, setupShaderEditorEvents, setupTopbar } from './app-panels.js';
+import { renderLeftPanel, setupLayout, setupLeftTabs, setupShaderEditorEvents, setupTopbar } from './app-panels.js';
 import { cameraMoved, setupViewportInteractions } from './app-viewport.js';
 import { getMeshShaderInfos, setupMeshImport, startSdfBake } from './app-meshes.js';
 import { renderInspector } from './app-inspector.js';
@@ -65,6 +65,7 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
 
     setupTopbar();
     setupLeftTabs();
+    setupLayout();
     setupViewportInteractions(gizmoCanvas);
     setupShaderEditorEvents();
     setupMeshImport();
@@ -150,6 +151,13 @@ import { commitHistory, noteSceneChanged, setupHistoryAndProject } from './app-h
           ? 'Compilado OK (Edición Manual)'
           : `Shader Maestro OK (${scene.nodes.filter(n => n.enabled).length} SDFs activos)`;
       }
+    }
+
+    // El botón Código avisa del error aunque su panel esté cerrado
+    const btnCode = document.getElementById('btnToggleCode');
+    if (btnCode) {
+      btnCode.classList.toggle('has-error', !res.ok);
+      btnCode.setAttribute('aria-label', res.ok ? 'Código GLSL' : 'Código GLSL: error de compilación');
     }
 
     updateCameraHud();

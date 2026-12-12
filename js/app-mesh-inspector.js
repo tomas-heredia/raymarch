@@ -31,7 +31,7 @@ import { ARRAY_BUDGET, clusterArrayCost } from './shader-mesh.js';
     if (meshes.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'mesh-empty';
-      empty.textContent = 'Arrastrá un GLB, OBJ o STL al viewport, o usá "⬆ Importar Malla".';
+      empty.textContent = 'Arrastrá un GLB, OBJ o STL al viewport, o usá "Importar malla".';
       wrap.appendChild(empty);
       return wrap;
     }
