@@ -11,6 +11,7 @@ import Renderer from './renderer.js';
 import Exporter from './exporter.js';
 import MeshStore from './mesh-store.js';
 import { recompileSceneShader, selectNode, showToast } from './app.js';
+import { renderThumbnails } from './thumbnails.js';
 import { renderInspector } from './app-inspector.js';
 import { addMeshNodeToScene, exportFullGLSL, setFullGLSLTarget } from './app-meshes.js';
 import { redo, saveProject, undo } from './app-history.js';
@@ -367,7 +368,7 @@ import { getPresets } from './shader-generator.js';
 
       const prim = PRIMITIVES[node.type] || PRIMITIVES.sphere;
       const meshMissing = node.type === 'mesh' && !MeshStore.get(node.meshId);
-      const kind = node.type === 'mesh' ? 'malla' : prim.name.split(' (')[0];
+      const kind = node.type === 'mesh' ? 'malla' : prim.name;
       const opIcon = node.operation.replace(/^smooth/, '').toLowerCase();
       const rep = repLabels[node.domain?.repMode];
       const toggleLabel = node.enabled ? 'Ocultar' : 'Mostrar';
@@ -402,6 +403,23 @@ import { getPresets } from './shader-generator.js';
 
     container.appendChild(list);
     container.appendChild(buildMeshListSection());
+  }
+
+  // Miniaturas del catálogo: se dibujan una sola vez, al abrirlo por primera vez, y quedan en memoria
+  const thumbs = new Map(); // id de la primitiva -> canvas
+  let thumbsStarted = false;
+
+  function startThumbnails() {
+    if (thumbsStarted) return;
+    thumbsStarted = true;
+    renderThumbnails(Object.keys(PRIMITIVES), {
+      onThumb(id, canvas) {
+        thumbs.set(id, canvas);
+        document.querySelector(`[data-thumb="${id}"]`)?.append(canvas);
+      },
+      // Sin miniatura el botón sigue funcionando, con el nombre solo
+      onError: (id, msg) => console.warn(`[Catálogo] Sin miniatura de ${id}: ${msg}`),
+    });
   }
 
   function renderCatalogTab(container) {
@@ -472,16 +490,15 @@ import { getPresets } from './shader-generator.js';
         matching.forEach(prim => {
           const btn = document.createElement('button');
           btn.className = 'prim-btn';
-          btn.innerHTML = `
-            <span>${prim.name.split(' (')[0]}</span>
-            <span class="prim-btn-sub">${prim.funcName}</span>
-          `;
+          btn.classList.add('prim-card');
+          btn.innerHTML = `<span class="prim-thumb" data-thumb="${prim.id}"></span><span>${prim.name}</span>`;
+          if (thumbs.has(prim.id)) btn.firstChild.append(thumbs.get(prim.id));
           btn.title = `${prim.name}: ${prim.funcName}() · ${prim.iqName}`;
           btn.addEventListener('click', () => {
             const palette = ['#00f5d4', '#ff2a6d', '#ffbe0b', '#4cc9f0', '#c77dff', '#22ee66', '#ff7b00'];
             const randomCol = palette[S.scene.nodes.length % palette.length];
             const newNode = createNode(prim.id, {
-              name: `${prim.name.split(' (')[0]} ${S.scene.nodes.length + 1}`,
+              name: `${prim.name} ${S.scene.nodes.length + 1}`,
               operation: 'smoothUnion',
               smoothK: 0.25,
               colorConfig: { mode: 'solid', color1: randomCol, color2: '#ffffff', blendStyle: 'auto' }
@@ -501,6 +518,7 @@ import { getPresets } from './shader-generator.js';
 
     search.addEventListener('input', (e) => populate(e.target.value));
     populate('');
+    startThumbnails();
   }
 
   function renderGlobalsTab(container) {

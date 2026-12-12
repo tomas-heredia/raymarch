@@ -9,7 +9,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'torus',
-    name: 'Torus (Toroide / Dona)',
+    name: 'Toroide',
     category: 'torus_spheres',
     iqName: 'Torus - exact',
     params: [
@@ -21,7 +21,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cappedTorus',
-    name: 'Capped Torus (Arco Toroidal)',
+    name: 'Arco de toroide',
     category: 'torus_spheres',
     iqName: 'Capped Torus - exact',
     params: [
@@ -34,7 +34,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'link',
-    name: 'Link (Eslabón de Cadena)',
+    name: 'Eslabón',
     category: 'torus_spheres',
     iqName: 'Link - exact',
     params: [
@@ -47,7 +47,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'horseshoe',
-    name: 'Horseshoe (Herradura 3D)',
+    name: 'Herradura',
     category: 'torus_spheres',
     iqName: 'Horseshoe - exact',
     params: [
@@ -62,7 +62,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'revolvedStar',
-    name: 'Revolved Profile (opRevolution 2D→3D)',
+    name: 'Cruz revolucionada',
     category: 'torus_spheres',
     iqName: 'opRevolution (2D Cross Revolved)',
     params: [
@@ -75,7 +75,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'solidAngle',
-    name: 'Solid Angle (Sector Cónico Esférico)',
+    name: 'Sector esférico',
     category: 'torus_spheres',
     iqName: 'Solid Angle - exact',
     params: [
@@ -87,7 +87,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cutSphere',
-    name: 'Cut Sphere (Esfera Cortada)',
+    name: 'Esfera cortada',
     category: 'torus_spheres',
     iqName: 'Cut Sphere - exact',
     params: [
@@ -99,7 +99,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'cutHollowSphere',
-    name: 'Cut Hollow Sphere (Cuenco Esférico Hueco)',
+    name: 'Cuenco',
     category: 'torus_spheres',
     iqName: 'Cut Hollow Sphere - exact',
     params: [
@@ -112,7 +112,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'deathStar',
-    name: 'Death Star (Estrella de la Muerte)',
+    name: 'Estrella de la Muerte',
     category: 'torus_spheres',
     iqName: 'Death Star - exact',
     params: [
@@ -125,7 +125,7 @@ import { registerPrimitive, P, Arg, Post } from '../sdf-library.js';
 
   registerPrimitive({
     key: 'vesicaSegment',
-    name: 'Revolved Vesica (Vésica Revolucionada)',
+    name: 'Vésica',
     category: 'torus_spheres',
     iqName: 'Revolved Vesica - exact',
     params: [

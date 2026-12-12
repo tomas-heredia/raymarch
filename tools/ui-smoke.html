@@ -173,10 +173,28 @@
   presetSel.value = 'base_user'; fire(presetSel, 'change'); await settle();
 
   // ---------- catálogo ----------
+  await step('Catálogo: miniaturas y búsqueda', async () => {
+    tab('catalog'); await settle();
+    const total = Object.keys(W.SDFApp.PRIMITIVES).length;
+    const drawn = () => $$('.prim-thumb canvas').filter(c => {
+      const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < px.length; i += 400) if (px[i]) return true;
+      return false;
+    }).length;
+    await waitFor(() => $$('.prim-thumb canvas').length === total, 20000, 'las miniaturas');
+    assert(drawn() === total, `hay ${total - drawn()} miniaturas vacías`);
+    const inp = $('.search-input');
+    for (const q of ['toroide', 'torus', 'sdtorus']) {
+      inp.value = q; fire(inp, 'input');
+      const b = $$('.prim-card').find(x => x.textContent.trim() === 'Toroide');
+      assert(b && b.querySelector('canvas'), `"${q}" no encuentra el toroide con su miniatura`);
+    }
+    inp.value = ''; fire(inp, 'input'); await settle();
+  });
   await step('Catálogo: agregar Torus', async () => {
     tab('catalog'); await settle();
-    const btn = $$('.prim-btn').find(b => /^Torus\b/.test(b.textContent.trim()));
-    assert(btn, 'no está el botón Torus');
+    const btn = $$('.prim-btn').find(b => /^Toroide\b/.test(b.textContent.trim()));
+    assert(btn, 'no está el botón Toroide');
     btn.click(); await settle();
     tab('hierarchy'); await settle();
     assert(W.SDFApp.getScene().nodes.some(n => n.type === 'torus'), 'no se agregó el torus');

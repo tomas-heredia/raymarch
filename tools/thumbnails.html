@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Isocero: miniaturas</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+  html, body { height: auto; overflow: auto; width: auto; }
+  body { padding: 20px; background: var(--bg-panel); }
+  h1 { font-size: 15px; } h2 { font-size: 12px; margin: 16px 0 6px; }
+  #estado { color: var(--text-muted); margin: 6px 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, 129px); gap: 5px; }
+  .card { border: 1px solid var(--border); }
+  .card canvas { display: block; width: 100%; background: #000; aspect-ratio: 384/248; }
+  .card span { display: block; padding: 5px 7px; }
+</style>
+</head>
+<body>
+<!-- Miniaturas de todas las primitivas (js/thumbnails.js) y cuánto tardan. Servir por HTTP.
+     Resultado en window.thumbResult. -->
+<h1>Miniaturas del catálogo</h1>
+<p id="estado">Dibujando…</p>
+<div id="lista"></div>
+<script src="../js/glsl-sources.js"></script>
+<script type="module">
+  import { bootEditor } from '../js/boot.js';
+  await bootEditor({ until: 'js/primitives/polyhedra.js' });
+  const { PRIMITIVES, CATEGORIES } = await import('../js/sdf-library.js');
+  const { renderThumbnails } = await import('../js/thumbnails.js');
+  const cards = {};
+  for (const cat of CATEGORIES) {
+    const h = document.createElement('h2'); h.textContent = cat.name;
+    const g = document.createElement('div'); g.className = 'grid';
+    for (const p of Object.values(PRIMITIVES).filter(p => p.category === cat.id)) {
+      const c = cards[p.id] = document.createElement('div'); c.className = 'card';
+      const s = document.createElement('span'); s.textContent = p.name; c.append(s);
+      g.append(c);
+    }
+    lista.append(h, g);
+  }
+  const times = {}, errors = {}, t0 = performance.now(); let last = t0;
+  await renderThumbnails(Object.keys(PRIMITIVES), {
+    onThumb(id, canvas) {
+      cards[id].prepend(canvas);
+      const n = performance.now(); times[id] = Math.round(n - last); last = n;
+    },
+    onError(id, msg) { errors[id] = msg; last = performance.now(); },
+  });
+  const ms = Math.round(performance.now() - t0);
+  window.thumbResult = { ms, times, errors };
+  const ne = Object.keys(errors).length;
+  estado.textContent = `${Object.keys(times).length} miniaturas en ${(ms / 1000).toFixed(1)} s` + (ne ? `. Fallaron ${ne}: ${JSON.stringify(errors)}` : '');
+</script>
+</body>
+</html>

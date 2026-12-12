@@ -11,10 +11,10 @@
   // Categorías (pestañas del catálogo). Cada una tiene su archivo en js/primitives/.
   // --------------------------------------------------------------------------
   const CATEGORIES = [
-    { id: 'basic', name: 'Básicas y Cajas', icon: '●' },
-    { id: 'cylinders', name: 'Cilindros, Cápsulas y Conos', icon: '▲' },
-    { id: 'torus_spheres', name: 'Toroides y Esferas Cortadas', icon: '◎' },
-    { id: 'polyhedra', name: 'Poliedros, Prismas y Superficies', icon: '◆' }
+    { id: 'basic', name: 'Básicas y cajas' },
+    { id: 'cylinders', name: 'Cilindros, cápsulas y conos' },
+    { id: 'torus_spheres', name: 'Toroides y esferas cortadas' },
+    { id: 'polyhedra', name: 'Poliedros, prismas y superficies' }
   ];
 
   function fmt(n) {
@@ -238,7 +238,7 @@
     const id = 'sdf_' + Math.random().toString(36).substring(2, 8);
     return {
       id: overrides.id || id,
-      name: overrides.name || prim.name.split(' (')[0],
+      name: overrides.name || prim.name,
       type: prim.id,
       enabled: overrides.enabled !== undefined ? overrides.enabled : true,
 

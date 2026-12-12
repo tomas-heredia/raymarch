@@ -19,6 +19,7 @@ export const SCRIPTS = [
   'js/shader-generator.js',
   'js/live-params.js',
   'js/sdf-runtime.js',
+  'js/thumbnails.js',
   'js/renderer.js',
   'js/exporter.js',
   'js/mesh-store.js',
