@@ -1,0 +1,2 @@
+# cmd.exe falla con etiquetas en archivos .bat con saltos de linea LF
+*.bat text eol=crlf
