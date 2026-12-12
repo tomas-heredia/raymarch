@@ -26,6 +26,79 @@
   }
 
   // ==========================================================================
+  // Teclado: foco estable al redibujar y flechas en las listas
+  // ==========================================================================
+  const FOCUSABLE = 'button, input, select, textarea, a[href], summary';
+
+  // Nombre de un control que sobrevive a un redibujado: su fila de lista, su sección y su etiqueta
+  function focusKey(el) {
+    const row = el.closest('.control-row, .checkbox-row');
+    return [
+      el.closest('[data-item]')?.dataset.item,
+      el.closest('.inspector-section')?.querySelector('.section-title')?.textContent,
+      row ? row.querySelector('.control-label, span')?.textContent : el.dataset.act || el.dataset.focus || el.textContent.trim(),
+      row ? el.getAttribute('aria-label') : '', // X, Y y Z comparten fila
+      el.tagName, el.type
+    ].join('|');
+  }
+
+  // Redibuja un panel entero sin perder el foco ni el scroll. subject dice qué muestra (la pestaña, la
+  // forma): si cambia, el scroll vuelve arriba. Si el control enfocado ya no está o quedó
+  // deshabilitado, el foco pasa a fallback (un selector), si hay uno.
+  function redrawPanel(container, subject, draw, fallback = null) {
+    const el = document.activeElement;
+    const had = el !== container && container.contains(el);
+    const key = had ? focusKey(el) : null;
+    const twins = () => [...container.querySelectorAll(FOCUSABLE)].filter(x => focusKey(x) === key);
+    const nth = had ? twins().indexOf(el) : -1; // dos filas pueden llamarse igual ("Frecuencia")
+    const caret = had && el.type === 'text' ? [el.selectionStart, el.selectionEnd] : null;
+    const top = container.dataset.subject === subject ? container.scrollTop : 0;
+
+    container.innerHTML = '';
+    draw();
+    container.dataset.subject = subject;
+    container.scrollTop = top;
+
+    if (!had) return;
+    const same = twins();
+    let next = same[nth] || same[0];
+    if ((!next || next.disabled) && fallback) next = container.querySelector(fallback);
+    next?.focus({ preventScroll: true });
+    if (caret && next?.type === 'text') next.setSelectionRange(...caret);
+  }
+
+  // Deja el foco en una fila de lista (después de redibujarla)
+  function focusListItem(id) {
+    document.querySelector(`[data-item="${id}"] .node-info`)?.focus();
+  }
+
+  // ↑ ↓ Inicio Fin en una lista de filas [data-item]: elige la fila y le pasa el foco
+  function onListArrows(e, list) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const rows = [...list.querySelectorAll('[data-item]')];
+    const i = rows.indexOf(e.target.closest('[data-item]'));
+    const to = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (i < 0 || to === undefined) return;
+    e.preventDefault();
+    if (!rows[to] || to === i) return;
+    const id = rows[to].dataset.item;
+    rows[to].querySelector('.node-info').click();
+    focusListItem(id);
+  }
+
+  // Etiqueta conectada con su campo
+  let fieldCount = 0;
+  function buildLabel(text, field) {
+    const lbl = document.createElement('label');
+    lbl.className = 'control-label';
+    lbl.textContent = text;
+    lbl.title = text;
+    field.id = `campo-${++fieldCount}`;
+    lbl.htmlFor = field.id;
+    return lbl;
+  }
+
+  // ==========================================================================
   function buildInfoRow(label, value) {
     const row = document.createElement('div');
     row.className = 'control-row';
@@ -60,16 +133,12 @@
     const row = document.createElement('div');
     row.className = 'control-row';
 
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-    lbl.title = label;
-
     const wrap = document.createElement('div');
     wrap.className = 'control-inputs';
 
     const range = document.createElement('input');
     range.type = 'range';
+    range.setAttribute('aria-label', label);
     range.min = min;
     range.max = max;
     range.step = step;
@@ -97,7 +166,7 @@
 
     wrap.appendChild(range);
     wrap.appendChild(num);
-    row.appendChild(lbl);
+    row.appendChild(buildLabel(label, num));
     row.appendChild(wrap);
     return row;
   }
@@ -106,10 +175,8 @@
     const row = document.createElement('div');
     row.className = 'control-row';
 
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-    lbl.title = label;
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', label);
 
     const grid = document.createElement('div');
     grid.className = 'vec3-grid';
@@ -124,6 +191,7 @@
 
       const inp = document.createElement('input');
       inp.type = 'number';
+      inp.setAttribute('aria-label', `${label} ${axis.toUpperCase()}`);
       inp.step = step;
       inp.value = vecObj[axis];
 
@@ -140,7 +208,7 @@
       grid.appendChild(field);
     });
 
-    row.appendChild(lbl);
+    row.appendChild(buildLabel(label, grid.querySelector('input')));
     row.appendChild(grid);
     return row;
   }
@@ -149,17 +217,13 @@
     const row = document.createElement('div');
     row.className = 'control-row';
 
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.className = 'text-input';
     inp.value = value;
     inp.addEventListener('input', () => onChange(inp.value));
 
-    row.appendChild(lbl);
+    row.appendChild(buildLabel(label, inp));
     row.appendChild(inp);
     return row;
   }
@@ -167,10 +231,6 @@
   function buildSelectRow(label, value, options, onChange) {
     const row = document.createElement('div');
     row.className = 'control-row';
-
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
 
     const sel = document.createElement('select');
     sel.className = 'select-input';
@@ -183,7 +243,7 @@
     });
     sel.addEventListener('change', () => onChange(sel.value));
 
-    row.appendChild(lbl);
+    row.appendChild(buildLabel(label, sel));
     row.appendChild(sel);
     return row;
   }
@@ -209,15 +269,12 @@
     const row = document.createElement('div');
     row.className = 'control-row';
 
-    const lbl = document.createElement('span');
-    lbl.className = 'control-label';
-    lbl.textContent = label;
-
     const wrap = document.createElement('div');
     wrap.className = 'control-inputs';
 
     const col = document.createElement('input');
     col.type = 'color';
+    col.setAttribute('aria-label', `${label}: elegir color`);
     col.value = value || '#ff3366';
 
     const txt = document.createElement('input');
@@ -240,13 +297,16 @@
 
     wrap.appendChild(col);
     wrap.appendChild(txt);
-    row.appendChild(lbl);
+    row.appendChild(buildLabel(label, txt));
     row.appendChild(wrap);
     return row;
   }
 
   // API del módulo (export default)
   const API = {
+    redrawPanel,
+    focusListItem,
+    onListArrows,
     buildInfoRow,
     buildSection,
     buildSliderRow,
@@ -262,4 +322,4 @@
     fmtVec
   };
   export default API;
-  export { buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec };
+  export { redrawPanel, focusListItem, onListArrows, buildInfoRow, buildSection, buildSliderRow, buildVec3Row, buildTextRow, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount, formatBytes, fmtLen, fmtVec };

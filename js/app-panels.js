@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { CATEGORIES, PRIMITIVES, createNode } from './sdf-library.js';
-import { buildSection, buildSliderRow, buildVec3Row, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount } from './ui-rows.js';
+import { redrawPanel, focusListItem, onListArrows, buildSection, buildSliderRow, buildVec3Row, buildSelectRow, buildCheckboxRow, buildColorRow, escapeHtml, formatCount } from './ui-rows.js';
 import App from './app-core.js';
 import Renderer from './renderer.js';
 import Exporter from './exporter.js';
@@ -149,24 +149,53 @@ import { getPresets } from './shader-generator.js';
     });
 
     // Keyboard shortcuts
+    const helpDialog = document.getElementById('helpDialog');
+    document.getElementById('btnHelp')?.addEventListener('click', () => helpDialog.showModal());
+    helpDialog?.addEventListener('click', (e) => { if (e.target === helpDialog) helpDialog.close(); }); // clic afuera
+
+    // ¿El foco lo puso el mouse? :focus-visible no alcanza: al redibujar un panel el foco se repone por
+    // código, y Chrome lo cuenta como foco de teclado aunque venga de un clic.
+    let focusByMouse = false;
+    window.addEventListener('pointerdown', () => { focusByMouse = true; }, true);
     window.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-      if (document.querySelector('#exportMenu:popover-open')) return; // ahí Espacio y Enter eligen la opción
+      if (/^(Tab|Enter|Home|End|Arrow.*)$/.test(e.key)) focusByMouse = false;
+    }, true);
+
+    window.addEventListener('keydown', (e) => {
+      if (helpDialog?.open) return;
+      const el = document.activeElement;
+      const k = e.key.toLowerCase();
+      // Donde se escribe, el campo se queda con sus teclas (y con su propio Ctrl+Z); un slider o una casilla no
+      const typing = el?.tagName === 'TEXTAREA' || (el?.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(el.type));
       if (e.ctrlKey || e.metaKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
-        else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
-        else if (k === 's') { e.preventDefault(); saveProject(); }
+        if (k === 's') { e.preventDefault(); saveProject(); }
         else if (k === 'o') { e.preventDefault(); document.getElementById('projectFileInput')?.click(); }
+        else if (typing) return;
+        else if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+        else if (k === 'y') { e.preventDefault(); redo(); }
+        else if (k === 'd') { e.preventDefault(); shortcutOnNode(el, 'dup'); } // en Chrome abriría favoritos
         return;
       }
-      if (e.key === 'g' || e.key === 'w') setTool('translate');
-      if (e.key === 'r' || e.key === 'e') setTool('rotate');
-      if (e.key === 's') setTool('scale');
-      if (e.key === 'h') document.getElementById('btnToggleGizmo')?.click();
+      if (typing || el?.tagName === 'SELECT') return; // en un select, las letras buscan la opción
+      if (document.querySelector('[popover]:popover-open')) return; // ahí Espacio y Enter eligen la opción
+      if (e.altKey) {
+        const act = { ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+        if (act) { e.preventDefault(); shortcutOnNode(el, act); }
+        return;
+      }
+      if (e.key === 'Delete') shortcutOnNode(el, 'del');
+      if (k === 'g' || k === 'w') setTool('translate');
+      if (k === 'r' || k === 'e') setTool('rotate');
+      if (k === 's') setTool('scale');
+      if (k === 'h') document.getElementById('btnToggleGizmo')?.click();
+      if (e.key === '?') { e.preventDefault(); helpDialog?.showModal(); }
       if (e.code === 'Space') {
+        // Con el foco puesto por teclado, Espacio activa ese control. Después de un clic con el mouse
+        // sigue pausando, como siempre.
+        if (el?.matches('input[type="checkbox"], input[type="color"]')) return;
+        if (!focusByMouse && el?.matches('button, summary, a')) return;
         e.preventDefault();
-        btnPlay?.click();
+        if (!e.repeat) btnPlay?.click();
       }
     });
   }
@@ -208,7 +237,7 @@ import { getPresets } from './shader-generator.js';
       apply();
     }));
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !narrow.matches || !drawer || document.querySelector('#exportMenu:popover-open')) return;
+      if (e.key !== 'Escape' || !narrow.matches || !drawer || document.querySelector('[popover]:popover-open, dialog[open]')) return;
       const opener = toggles.find(b => b.dataset.panel === drawer);
       drawer = null;
       apply();
@@ -225,13 +254,27 @@ import { getPresets } from './shader-generator.js';
         switchLeftTab(tab.dataset.tab);
       });
     });
+    document.querySelector('.panel-tabs')?.addEventListener('keydown', (e) => {
+      const tabs = [...e.currentTarget.children];
+      const i = tabs.indexOf(e.target), n = tabs.length;
+      const to = { ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 }[e.key];
+      if (i < 0 || to === undefined) return;
+      e.preventDefault();
+      switchLeftTab(tabs[to].dataset.tab);
+      tabs[to].focus();
+    });
   }
 
   export function switchLeftTab(tabName) {
     S.leftTab = tabName;
     document.querySelectorAll('.panel-tab').forEach(t => {
-      t.classList.toggle('active', t.dataset.tab === tabName);
+      const on = t.dataset.tab === tabName;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1; // Tab entra a la pestaña activa; las flechas recorren las demás
+      if (on) document.getElementById('leftPanelBody')?.setAttribute('aria-labelledby', t.id);
     });
+    catalogQuery = '';
     renderLeftPanel();
   }
 
@@ -261,15 +304,55 @@ import { getPresets } from './shader-generator.js';
   export function renderLeftPanel() {
     const container = document.getElementById('leftPanelBody');
     if (!container) return;
-    container.innerHTML = '';
+    redrawPanel(container, S.leftTab, () => {
+      if (S.leftTab === 'hierarchy') {
+        renderHierarchyTab(container);
+      } else if (S.leftTab === 'catalog') {
+        renderCatalogTab(container);
+      } else if (S.leftTab === 'globals') {
+        renderGlobalsTab(container);
+      }
+    }, '.node-item.selected .node-info');
+  }
 
-    if (S.leftTab === 'hierarchy') {
-      renderHierarchyTab(container);
-    } else if (S.leftTab === 'catalog') {
-      renderCatalogTab(container);
-    } else if (S.leftTab === 'globals') {
-      renderGlobalsTab(container);
-    }
+  const selectedNodeIndex = () => S.selectedMeshId ? -1 : S.scene.nodes.findIndex(n => n.id === S.selectedNodeId);
+
+  // Cambia la lista de formas (act: toggle | up | down | dup | del) y redibuja
+  function applyNodeAction(act, idx) {
+    const nodes = S.scene.nodes;
+    const node = nodes[idx];
+    if (!node) return;
+    if (act === 'toggle') {
+      node.enabled = !node.enabled;
+    } else if (act === 'up' && idx > 0) {
+      [nodes[idx - 1], nodes[idx]] = [nodes[idx], nodes[idx - 1]];
+    } else if (act === 'down' && idx < nodes.length - 1) {
+      [nodes[idx + 1], nodes[idx]] = [nodes[idx], nodes[idx + 1]];
+    } else if (act === 'dup') {
+      const clone = JSON.parse(JSON.stringify(node));
+      clone.id = 'sdf_' + Math.random().toString(36).substring(2, 8);
+      clone.name = node.name + ' (Copia)';
+      clone.position.x = Number((Number(clone.position.x) + 1.2).toFixed(2));
+      nodes.splice(idx + 1, 0, clone);
+      selectNode(clone.id);
+    } else if (act === 'del') {
+      nodes.splice(idx, 1);
+      // Queda elegida la que ocupó su lugar (o la anterior, si era la última)
+      if (S.selectedNodeId === node.id) S.selectedNodeId = (nodes[idx] || nodes[idx - 1])?.id || null;
+    } else return;
+    renderLeftPanel();
+    renderInspector();
+    recompileSceneShader();
+  }
+
+  // Atajos sobre la forma elegida: solo con el foco en su lista, o sin foco en ningún control (el visor)
+  function shortcutOnNode(el, act) {
+    const inList = !!el?.closest('.scene-list');
+    if (!inList && el && el !== document.body) return;
+    const idx = selectedNodeIndex();
+    if (idx < 0) return;
+    applyNodeAction(act, idx);
+    if (inList) focusListItem(S.selectedNodeId);
   }
 
   function renderHierarchyTab(container) {
@@ -282,7 +365,10 @@ import { getPresets } from './shader-generator.js';
     btnAdd.className = 'btn btn-primary';
     btnAdd.style.flex = '1';
     btnAdd.textContent = 'Agregar forma';
-    btnAdd.addEventListener('click', () => switchLeftTab('catalog'));
+    btnAdd.addEventListener('click', () => {
+      switchLeftTab('catalog');
+      document.querySelector('.search-input')?.focus();
+    });
 
     const btnClear = document.createElement('button');
     btnClear.className = 'btn';
@@ -313,45 +399,18 @@ import { getPresets } from './shader-generator.js';
     };
     const repLabels = { infinite: 'repetida', finite: 'repetida', polar: 'radial' };
 
-    // Cambia la lista de formas (act: toggle | up | down | dup | del) y redibuja
-    function applyNodeAction(act, idx) {
-      const nodes = S.scene.nodes;
-      const node = nodes[idx];
-      if (!node) return;
-      if (act === 'toggle') {
-        node.enabled = !node.enabled;
-      } else if (act === 'up' && idx > 0) {
-        [nodes[idx - 1], nodes[idx]] = [nodes[idx], nodes[idx - 1]];
-      } else if (act === 'down' && idx < nodes.length - 1) {
-        [nodes[idx + 1], nodes[idx]] = [nodes[idx], nodes[idx + 1]];
-      } else if (act === 'dup') {
-        const clone = JSON.parse(JSON.stringify(node));
-        clone.id = 'sdf_' + Math.random().toString(36).substring(2, 8);
-        clone.name = node.name + ' (Copia)';
-        clone.position.x = Number((Number(clone.position.x) + 1.2).toFixed(2));
-        nodes.splice(idx + 1, 0, clone);
-        selectNode(clone.id);
-      } else if (act === 'del') {
-        nodes.splice(idx, 1);
-        if (S.selectedNodeId === node.id) S.selectedNodeId = nodes[nodes.length - 1]?.id || null;
-      }
-      renderLeftPanel();
-      renderInspector();
-      recompileSceneShader();
-    }
-
     // Acciones sobre la forma seleccionada: una sola barra, así el nombre usa todo el ancho de su fila
-    const selIdx = S.selectedMeshId ? -1 : S.scene.nodes.findIndex(n => n.id === S.selectedNodeId);
+    const selIdx = selectedNodeIndex();
     const last = S.scene.nodes.length - 1;
     const head = document.createElement('div');
     head.className = 'list-head';
     head.innerHTML = `<span class="list-title">En la escena (${S.scene.nodes.length})</span>` + [
-      ['up', 'Subir', selIdx > 0],
-      ['down', 'Bajar', selIdx >= 0 && selIdx < last],
-      ['dup', 'Duplicar', selIdx >= 0],
-      ['del', 'Eliminar', selIdx >= 0]
-    ].map(([act, label, on]) =>
-      `<button class="icon-btn" data-act="${act}" title="${label}" aria-label="${label}" ${on ? '' : 'disabled'}>${icon(act === 'del' ? 'close' : act)}</button>`
+      ['up', 'Subir', selIdx > 0, 'Alt+↑'],
+      ['down', 'Bajar', selIdx >= 0 && selIdx < last, 'Alt+↓'],
+      ['dup', 'Duplicar', selIdx >= 0, 'Ctrl+D'],
+      ['del', 'Eliminar', selIdx >= 0, 'Supr']
+    ].map(([act, label, on, keys]) =>
+      `<button class="icon-btn" data-act="${act}" title="${label} (${keys})" aria-label="${label}" ${on ? '' : 'disabled'}>${icon(act === 'del' ? 'close' : act)}</button>`
     ).join('');
     head.addEventListener('click', e => {
       const btn = e.target.closest('[data-act]');
@@ -360,11 +419,17 @@ import { getPresets } from './shader-generator.js';
     container.appendChild(head);
 
     const list = document.createElement('div');
-    list.className = 'node-list';
+    list.className = 'node-list scene-list';
+    list.setAttribute('role', 'list');
+    list.setAttribute('aria-label', 'Formas de la escena');
+    list.addEventListener('keydown', e => onListArrows(e, list));
 
     S.scene.nodes.forEach((node, idx) => {
       const item = document.createElement('div');
       item.className = `node-item ${idx === selIdx ? 'selected' : ''} ${!node.enabled ? 'disabled' : ''}`;
+      item.dataset.item = node.id;
+      item.setAttribute('role', 'listitem');
+      const tabStop = idx === Math.max(selIdx, 0) ? 0 : -1; // Tab entra a una sola fila; las flechas recorren las demás
 
       const prim = PRIMITIVES[node.type] || PRIMITIVES.sphere;
       const meshMissing = node.type === 'mesh' && !MeshStore.get(node.meshId);
@@ -374,18 +439,18 @@ import { getPresets } from './shader-generator.js';
       const toggleLabel = node.enabled ? 'Ocultar' : 'Mostrar';
 
       item.innerHTML = `
-        <div class="node-info">
-          <div class="node-swatch" style="background: ${escapeHtml(node.colorConfig?.color1 || '#ff3366')}"></div>
-          <div class="node-text">
-            <div class="node-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</div>
-            <div class="node-badges">
+        <button class="node-info" tabindex="${tabStop}" aria-pressed="${idx === selIdx}">
+          <span class="node-swatch" style="background: ${escapeHtml(node.colorConfig?.color1 || '#ff3366')}"></span>
+          <span class="node-text">
+            <span class="node-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</span>
+            <span class="node-badges">
               ${idx === 0 ? '<span class="badge">Base</span>' : `${icon('op-' + opIcon)}<span class="badge">${opLabels[node.operation] || node.operation}</span>`}
               ${meshMissing ? '<span class="badge badge-error">malla faltante</span>' : `<span class="badge">${kind}</span>`}
               ${rep ? `<span class="badge">${rep}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        <button class="icon-btn" data-act="toggle" title="${toggleLabel}" aria-label="${toggleLabel}">${icon(node.enabled ? 'eye' : 'eye-off')}</button>
+            </span>
+          </span>
+        </button>
+        <button class="icon-btn" data-act="toggle" tabindex="${tabStop}" title="${toggleLabel}" aria-label="${toggleLabel} ${escapeHtml(node.name)}">${icon(node.enabled ? 'eye' : 'eye-off')}</button>
       `;
 
       item.addEventListener('click', (e) => {
@@ -407,20 +472,24 @@ import { getPresets } from './shader-generator.js';
 
   // Miniaturas del catálogo: se dibujan una sola vez, al abrirlo por primera vez, y quedan en memoria
   const thumbs = new Map(); // id de la primitiva -> canvas
-  let thumbsStarted = false;
+  let thumbsRunning = false;
 
   function startThumbnails() {
-    if (thumbsStarted) return;
-    thumbsStarted = true;
-    renderThumbnails(Object.keys(PRIMITIVES), {
+    // Las que fallaron se reintentan la próxima vez que se abre el catálogo
+    const missing = Object.keys(PRIMITIVES).filter(id => !thumbs.has(id));
+    if (thumbsRunning || !missing.length) return;
+    thumbsRunning = true;
+    renderThumbnails(missing, {
       onThumb(id, canvas) {
         thumbs.set(id, canvas);
         document.querySelector(`[data-thumb="${id}"]`)?.append(canvas);
       },
       // Sin miniatura el botón sigue funcionando, con el nombre solo
       onError: (id, msg) => console.warn(`[Catálogo] Sin miniatura de ${id}: ${msg}`),
-    });
+    }).catch(err => console.warn('[Catálogo] Miniaturas:', err)).finally(() => { thumbsRunning = false; });
   }
+
+  let catalogQuery = ''; // lo buscado sigue ahí si el panel se redibuja; se borra al cambiar de pestaña
 
   function renderCatalogTab(container) {
     const search = document.createElement('input');
@@ -506,6 +575,7 @@ import { getPresets } from './shader-generator.js';
             S.scene.nodes.push(newNode);
             selectNode(newNode.id);
             switchLeftTab('hierarchy');
+            focusListItem(newNode.id);
             renderInspector();
             recompileSceneShader();
           });
@@ -516,8 +586,11 @@ import { getPresets } from './shader-generator.js';
       });
     }
 
-    search.addEventListener('input', (e) => populate(e.target.value));
-    populate('');
+    search.setAttribute('aria-label', 'Buscar forma');
+    search.dataset.focus = 'buscar';
+    search.value = catalogQuery;
+    search.addEventListener('input', (e) => { catalogQuery = e.target.value; populate(catalogQuery); });
+    populate(catalogQuery);
     startThumbnails();
   }
 

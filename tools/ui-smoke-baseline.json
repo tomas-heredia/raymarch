@@ -27,5 +27,9 @@
   "Guardar proyecto": "e2436595:21958",
   "Abrir proyecto: misma escena y mismo shader": "e2436595:21958",
   "Edición manual: activar y desactivar": "e2436595:21958",
-  "GLSL completo con malla abierta": "a0c9a24f:11669"
+  "GLSL completo con malla abierta": "a0c9a24f:11669",
+  "Teclado: pestañas y lista de formas": "88e0e069:3591",
+  "Teclado: el foco sobrevive al redibujado": "88e0e069:3591",
+  "Teclado: atajos": "88e0e069:3591",
+  "Todos los controles tienen nombre": "88e0e069:3591"
 }
