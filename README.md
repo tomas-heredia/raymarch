@@ -2,6 +2,10 @@
 
 **De una malla de Blender a un shader GLSL puro.**
 
+### Probalo en el navegador: **[isocero.76-13-166-178.sslip.io](https://isocero.76-13-166-178.sslip.io)**
+
+No hace falta instalar nada: abrí el enlace en Chrome, Edge o Firefox y arrastrá un OBJ, GLB o STL al visor (o elegí una escena de ejemplo en el desplegable **Escena**). Todo corre en tu navegador; tus modelos no se suben a ningún servidor.
+
 Isocero es un editor de raymarching que corre en el navegador. Importás un modelo 3D (OBJ, GLB o STL), lo convertís en una función de distancia con signo (SDF), lo combinás y deformás en vivo como cualquier otra forma, y lo exportás como código GLSL que funciona solo, sin texturas, listo para pegar en Shadertoy o en cualquier editor de shaders.
 
 El nombre viene de la *isosuperficie cero*: la superficie de un objeto es donde la distancia vale exactamente cero, positiva afuera y negativa adentro. El logo son las curvas de nivel de dos esferas unidas, con la del cero en rojo.
