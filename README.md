@@ -45,6 +45,10 @@ Necesita un navegador con **WebGL2** (Chrome, Edge o Firefox actuales) y un serv
 
 Para probarlo rápido, arrastrá `samples/chef_hat.obj` al visor, o elegí una escena en el desplegable **Escena** (por ejemplo, **Nudo orbital**).
 
+## Publicarlo en un servidor
+
+Es un sitio estático: el servidor solo entrega archivos y todo el cálculo corre en el navegador de quien lo usa. Cualquier hosting que sirva archivos por HTTPS alcanza. Para un VPS con Docker Swarm y Traefik (EasyPanel) están el `Dockerfile` (nginx) y `deploy/`: una sola vez `deploy/install-server.sh`, y después `deploy/deploy.sh` en cada publicación.
+
 ## Qué hay en el repositorio
 
 ```

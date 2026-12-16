@@ -1,0 +1,15 @@
+# Lo que no se publica en el sitio
+.git
+.gitignore
+.dockerignore
+Dockerfile
+.impeccable
+CLAUDE.md
+run.bat
+tools
+samples/Skeleton_Hand.obj
+samples/sdf-shader-completo.frag
+
+# De deploy/ solo hace falta el config de nginx (el Dockerfile lo copia y después borra la carpeta)
+deploy
+!deploy/nginx.conf
