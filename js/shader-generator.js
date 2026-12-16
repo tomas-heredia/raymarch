@@ -1061,6 +1061,86 @@ ${shadertoy ? 'void mainImage(out vec4 fragColor, in vec2 fragCoord)' : 'void ma
             colorConfig: { mode: 'solid', color1: '#fee440', color2: '#00bbf9', blendStyle: 'auto' }
           })
         ]
+      },
+
+      // Toroide girando con cuerpos que lo atraviesan; suavizados bajos para que cada forma se lea sola
+      nudo_orbital: {
+        name: 'Nudo orbital',
+        globals: {
+          det: 0.001,
+          maxdist: 60.0,
+          maxsteps: 140,
+          stepFactor: 0.8,
+          lightDir: { x: 1.4, y: 1.8, z: -1.1 },
+          ambient: 0.14,
+          specPower: 40.0,
+          specIntensity: 0.9,
+          bgColor: '#0b0b0c',
+          bgStyle: 'solid',
+          camera: { pos: { x: 0.0, y: 1.6, z: -8.6 }, yaw: 0.0, pitch: 0.17, fov: 1.0 },
+          globalDomain: { rotateWithTime: false, rotSpeedXZ: 0.15, rotSpeedXY: 0.0, symX: false, symY: false, symZ: false, repMode: 'none', ms: { x: 12, y: 12, z: 12 }, repAxes: { x: true, y: true, z: true }, polarCount: 6 }
+        },
+        nodes: [
+          createNode('octahedron', {
+            name: 'Núcleo',
+            params: { s: 1.3 },
+            rotSpeed: { x: 0.3, y: 0.6, z: 0.0 },
+            operation: 'union',
+            modifiers: { roundEnabled: true, roundRad: 0.04 },
+            colorConfig: { mode: 'solid', color1: '#e8e4dc', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('sphere', {
+            name: 'Hueco del núcleo',
+            params: { rad: 0.88 },
+            operation: 'smoothSubtraction',
+            smoothK: 0.05,
+            colorConfig: { mode: 'solid', color1: '#e8e4dc', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('torus', {
+            name: 'Toroide principal',
+            params: { tx: 2.1, ty: 0.2 },
+            rot: { x: 0.5, y: 0.0, z: 0.25 },
+            rotSpeed: { x: 0.45, y: 0.3, z: 0.0 },
+            operation: 'smoothUnion',
+            smoothK: 0.12,
+            colorConfig: { mode: 'solid', color1: '#e5322d', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('torus', {
+            name: 'Toroide cruzado',
+            params: { tx: 1.5, ty: 0.12 },
+            rot: { x: 1.5708, y: 0.0, z: 0.0 },
+            rotSpeed: { x: 0.0, y: -0.7, z: 0.35 },
+            operation: 'smoothUnion',
+            smoothK: 0.1,
+            colorConfig: { mode: 'solid', color1: '#e8e4dc', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('capsule', {
+            name: 'Eje que atraviesa',
+            params: { ax: -3.3, ay: 0.0, az: 0.0, bx: 3.3, by: 0.0, bz: 0.0, r: 0.09 },
+            rotSpeed: { x: 0.0, y: 0.25, z: 0.18 },
+            operation: 'smoothUnion',
+            smoothK: 0.12,
+            colorConfig: { mode: 'solid', color1: '#5a5a60', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('sphere', {
+            name: 'Satélites (radial)',
+            params: { rad: 0.26 },
+            rotSpeed: { x: 0.0, y: 0.55, z: 0.0 },
+            operation: 'smoothUnion',
+            smoothK: 0.18,
+            domain: { repMode: 'polar', polarCount: 7, polarPlane: 'xz', polarRadiusOffset: 2.4 },
+            colorConfig: { mode: 'solid', color1: '#e8e4dc', color2: '#00ffff', blendStyle: 'auto' }
+          }),
+          createNode('boxFrame', {
+            name: 'Marco giratorio',
+            params: { bx: 1.9, by: 1.9, bz: 1.9, e: 0.035 },
+            rot: { x: 0.6, y: 0.4, z: 0.0 },
+            rotSpeed: { x: -0.2, y: 0.15, z: 0.1 },
+            operation: 'smoothUnion',
+            smoothK: 0.06,
+            colorConfig: { mode: 'solid', color1: '#5a5a60', color2: '#00ffff', blendStyle: 'auto' }
+          })
+        ]
       }
     };
   }
